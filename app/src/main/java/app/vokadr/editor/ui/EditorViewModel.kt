@@ -133,8 +133,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (after == before) return
         val keepUs = _state.value.playheadUs
         _state.update { it.copy(timeline = after, playheadUs = keepUs.coerceAtMost(after.displayDurationUs)) }
-        rebuildPlaylist()
+        // Debounced: sliders (trim, speed, volume) fire many edits per second.
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch {
+            delay(120)
+            rebuildPlaylist()
+        }
     }
+
+    private var rebuildJob: Job? = null
 
     fun select(id: Long?) = _state.update { it.copy(selectedId = id, tool = if (id == null) null else it.tool) }
     fun openTool(t: Tool?) = _state.update { it.copy(tool = t) }

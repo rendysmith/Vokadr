@@ -30,8 +30,13 @@ class RnNoise private constructor(private var handle: Long) : FrameDenoiser {
 
         fun create(): RnNoise? {
             if (!available) return null
-            val h = nativeCreate()
-            return if (h != 0L) RnNoise(h) else null
+            return try {
+                val h = nativeCreate()
+                if (h != 0L) RnNoise(h) else null
+            } catch (t: Throwable) {
+                Log.w("Vokadr", "RNNoise init failed", t)
+                null
+            }
         }
 
         @JvmStatic private external fun nativeCreate(): Long

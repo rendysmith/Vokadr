@@ -3,13 +3,16 @@ package app.vokadr.editor.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import app.vokadr.core.Clip
+import app.vokadr.core.Cut
 import app.vokadr.core.DenoiseSettings
 import app.vokadr.core.Segment
 import app.vokadr.core.SilenceParams
@@ -60,6 +63,8 @@ data class EditorState(
     val ab: AbMode = AbMode.NONE,
     val message: String? = null,
     val importing: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 ) {
     val selected: Clip? get() = timeline.clips.firstOrNull { it.id == selectedId }
 }
@@ -132,7 +137,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val after = f(before)
         if (after == before) return
         val keepUs = _state.value.playheadUs
-        _state.update { it.copy(timeline = after, playheadUs = keepUs.coerceAtMost(after.displayDurationUs)) }
+        // Undo history: a burst of edits (slider drag) counts as one step.
+        val now = SystemClock.uptimeMillis()
+        if (now - lastEditAt > 600) {
+            undoStack.addLast(before)
+            if (undoStack.size > 100) undoStack.removeFirst()
+        }
+        lastEditAt = now
+        redoStack.clear()
+        _state.update {
+            it.copy(
+                timeline = after,
+                playheadUs = keepUs.coerceAtMost(after.displayDurationUs),
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = false,
+            )
+        }
         // Debounced: sliders (trim, speed, volume) fire many edits per second.
         rebuildJob?.cancel()
         rebuildJob = viewModelScope.launch {
@@ -142,6 +162,49 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var rebuildJob: Job? = null
+
+    private val undoStack = ArrayDeque<Timeline>()
+    private val redoStack = ArrayDeque<Timeline>()
+    private var lastEditAt = 0L
+
+    fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(_state.value.timeline)
+        applyHistory(prev)
+    }
+
+    fun redo() {
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(_state.value.timeline)
+        applyHistory(next)
+    }
+
+    private fun applyHistory(t: Timeline) {
+        val old = _state.value.timeline
+        lastEditAt = 0
+        _state.update { s ->
+            s.copy(
+                timeline = t,
+                selectedId = if (t.clips.any { it.id == s.selectedId }) s.selectedId else t.clips.firstOrNull()?.id,
+                playheadUs = s.playheadUs.coerceAtMost(t.displayDurationUs),
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        val oldById = old.clips.associateBy { it.id }
+        t.clips.forEach { c ->
+            val o = oldById[c.id]
+            if (o == null || o.trimStartUs != c.trimStartUs || o.trimEndUs != c.trimEndUs) {
+                profiles.remove(c.id)
+                loadThumbs(c)
+            }
+        }
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch {
+            delay(60)
+            rebuildPlaylist()
+        }
+    }
 
     fun select(id: Long?) = _state.update { it.copy(selectedId = id, tool = if (id == null) null else it.tool) }
     fun openTool(t: Tool?) = _state.update { it.copy(tool = t) }
@@ -211,6 +274,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val targets = if (allClips) s.timeline.clips else listOfNotNull(s.selected)
             _state.update { it.copy(analyzing = 0f) }
             try {
+                val newCuts = HashMap<Long, List<Cut>>()
                 targets.forEachIndexed { i, clip ->
                     val profile = profiles[clip.id] ?: try {
                         AudioAnalysis.profile(ctx, clip) { p ->
@@ -220,10 +284,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         null
                     }
                     if (profile != null) {
-                        val cuts = AudioAnalysis.cutsFor(clip, profile, _state.value.silence)
-                        editTimeline { t -> t.update(clip.id) { it.copy(cuts = cuts) } }
+                        newCuts[clip.id] = AudioAnalysis.cutsFor(clip, profile, _state.value.silence)
                     }
                 }
+                editTimeline { t -> newCuts.entries.fold(t) { acc, e -> acc.update(e.key) { it.copy(cuts = e.value) } } }
                 val removed = _state.value.timeline.clips.sumOf { c -> c.cuts.count { !it.restored } }
                 toast("cuts:$removed")
             } catch (e: CancellationException) {
@@ -319,7 +383,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun applySegmentParams() {
         val seg = segments.getOrNull(player.currentMediaItemIndex) ?: return
         player.volume = seg.clip.volume.coerceIn(0f, 1f)
-        player.playbackParameters = PlaybackParameters(seg.clip.speed)
+        if (player.playbackParameters.speed != seg.clip.speed) {
+            player.playbackParameters = PlaybackParameters(seg.clip.speed)
+        }
     }
 
     /** Current segment, used by the preview to show punch-in zoom. */
@@ -334,6 +400,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() {
         if (player.isPlaying) { player.pause(); return }
         if (segments.isEmpty()) return
+        player.setSeekParameters(SeekParameters.EXACT)
         if (player.playbackState == Player.STATE_ENDED) seekToDisplay(0)
         stopAb()
         player.play()
@@ -342,9 +409,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Called while the user scrubs the timeline. */
     fun scrubTo(displayUs: Long) {
         if (player.isPlaying) player.pause()
+        // Snap to the nearest keyframe while scrubbing: much faster than frame-exact seeks.
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         val d = displayUs.coerceIn(0, _state.value.timeline.displayDurationUs)
         _state.update { it.copy(playheadUs = d) }
         seekToDisplay(d)
+    }
+
+    /** Called when the user lets go of the timeline: settle on the exact frame. */
+    fun scrubEnd() {
+        player.setSeekParameters(SeekParameters.EXACT)
+        seekToDisplay(_state.value.playheadUs)
     }
 
     private fun seekToDisplay(displayUs: Long) {

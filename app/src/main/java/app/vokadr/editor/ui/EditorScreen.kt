@@ -29,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Compress
@@ -119,6 +121,10 @@ fun EditorScreen(vm: EditorViewModel) {
         Column(Modifier.fillMaxSize()) {
             TopBar(
                 resolution = s.options.resolution,
+                canUndo = s.canUndo,
+                canRedo = s.canRedo,
+                onUndo = vm::undo,
+                onRedo = vm::redo,
                 canExport = s.timeline.clips.isNotEmpty(),
                 onResolution = { vm.setResolution(it) },
                 onExport = export,
@@ -172,6 +178,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     dpPerSec = dpPerSec,
                     thumbs = thumbs,
                     onScrub = vm::scrubTo,
+                    onScrubEnd = vm::scrubEnd,
                     onSelect = vm::select,
                     onToggleCut = vm::toggleCut,
                     onAdd = pickVideos,
@@ -199,6 +206,10 @@ fun EditorScreen(vm: EditorViewModel) {
 @Composable
 private fun TopBar(
     resolution: ExportResolution,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     canExport: Boolean,
     onResolution: (ExportResolution) -> Unit,
     onExport: () -> Unit,
@@ -210,6 +221,12 @@ private fun TopBar(
         Text("V", color = Vk.Coral, fontWeight = FontWeight.Black, fontSize = 22.sp)
         Text("okadr", color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Spacer(Modifier.weight(1f))
+        IconButton(onClick = onUndo, enabled = canUndo) {
+            Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo), tint = if (canUndo) Vk.Sand else Vk.Line)
+        }
+        IconButton(onClick = onRedo, enabled = canRedo) {
+            Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo), tint = if (canRedo) Vk.Sand else Vk.Line)
+        }
         // Resolution toggle: tap to switch between the two presets.
         Text(
             if (resolution == ExportResolution.P1080) "1080p" else "720p",
@@ -307,24 +324,25 @@ private fun ToolStrip(
             add(ToolItem(R.string.tool_delete, Icons.Rounded.DeleteOutline, onDelete))
         }
     }
-    Column(Modifier.fillMaxWidth().background(Vk.Panel).padding(vertical = 10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items.forEach { t ->
-                Column(
-                    Modifier.width(72.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = t.action)
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Vk.PanelHigh),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(t.icon, null, tint = Vk.Mint, modifier = Modifier.size(22.dp)) }
-                    Spacer(Modifier.height(4.dp))
-                    Text(stringResource(t.label), color = Vk.Sand, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2)
+    Column(Modifier.fillMaxWidth().background(Vk.Panel).padding(vertical = 6.dp)) {
+        val perRow = 5
+        items.chunked(perRow).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                rowItems.forEach { t ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(onClick = t.action)
+                            .padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(Vk.PanelHigh),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(t.icon, null, tint = Vk.Mint, modifier = Modifier.size(20.dp)) }
+                        Spacer(Modifier.height(3.dp))
+                        Text(stringResource(t.label), color = Vk.Sand, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1)
+                    }
                 }
+                repeat(perRow - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         if (!hasSelection) {

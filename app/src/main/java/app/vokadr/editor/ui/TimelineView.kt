@@ -61,6 +61,7 @@ fun TimelineView(
     dpPerSec: Float,
     thumbs: Map<Long, List<Bitmap>>,
     onScrub: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
     onSelect: (Long) -> Unit,
     onToggleCut: (Long, Int) -> Unit,
     onAdd: () -> Unit,
@@ -73,10 +74,14 @@ fun TimelineView(
     var userScrolling by remember { mutableStateOf(false) }
     val pxPerUsNow by rememberUpdatedState(pxPerUs)
     val scrub by rememberUpdatedState(onScrub)
+    val scrubEnd by rememberUpdatedState(onScrubEnd)
 
     LaunchedEffect(dragged) { if (dragged) userScrolling = true }
     LaunchedEffect(scroll.isScrollInProgress, dragged) {
-        if (!scroll.isScrollInProgress && !dragged) userScrolling = false
+        if (!scroll.isScrollInProgress && !dragged && userScrolling) {
+            userScrolling = false
+            scrubEnd()
+        }
     }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.value }.collect { v -> if (userScrolling) scrub((v / pxPerUsNow).toLong()) }

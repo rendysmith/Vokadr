@@ -62,6 +62,8 @@
     <string name="msg_cuts">Убрано пауз: %1$d</string>
     <string name="msg_error">Ошибка: %1$s</string>
     <string name="msg_storage_denied">Чтобы сохранить видео, нужен доступ к памяти</string>
+    <string name="undo">Отменить</string>
+    <string name="redo">Вернуть</string>
     <string name="play">Играть</string>
     <string name="pause">Пауза</string>
     <string name="zoom_in">Крупнее</string>

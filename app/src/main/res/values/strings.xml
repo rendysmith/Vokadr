@@ -63,6 +63,8 @@
     <string name="msg_cuts">Pauses removed: %1$d</string>
     <string name="msg_error">Error: %1$s</string>
     <string name="msg_storage_denied">Storage permission is needed to save the video</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="zoom_in">Zoom in</string>

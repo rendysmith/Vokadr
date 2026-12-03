@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="export">Собрать</string>
+    <string name="empty_title">Новый ролик</string>
+    <string name="empty_body">Выберите одно или несколько видео — Vokadr соберёт из них вертикальный таймлайн 9:16.</string>
+    <string name="pick_videos">Выбрать видео</string>
+    <string name="loading">Загрузка…</string>
+
+    <string name="tool_add">Добавить</string>
+    <string name="tool_trim">Границы</string>
+    <string name="tool_split">Разрез</string>
+    <string name="tool_speed">Темп</string>
+    <string name="tool_volume">Громкость</string>
+    <string name="tool_clean">Чистый голос</string>
+    <string name="tool_tighten">Без пауз</string>
+    <string name="tool_order">Порядок</string>
+    <string name="tool_delete">Убрать</string>
+    <string name="select_clip_hint">Нажмите на клип на таймлайне, чтобы его изменить</string>
+
+    <string name="trim_title">Границы клипа</string>
+    <string name="speed_title">Темп</string>
+    <string name="volume_title">Громкость</string>
+    <string name="clean_title">Чистый голос</string>
+    <string name="clean_enable">Убрать фоновый шум</string>
+    <string name="clean_strength">Сила</string>
+    <string name="clean_engine">Движок: %1$s</string>
+    <string name="clean_all">Для всех клипов</string>
+    <string name="ab_original">До</string>
+    <string name="ab_cleaned">После</string>
+    <string name="ab_stop">Стоп</string>
+    <string name="ab_hint">Прослушать первые 6 с клипа</string>
+
+    <string name="tighten_title">Без пауз</string>
+    <string name="tighten_threshold">Тишина ниже: %1$d дБ</string>
+    <string name="tighten_min_pause">Мин. пауза: %1$.2f с</string>
+    <string name="tighten_padding">Запас вокруг речи: %1$.2f с</string>
+    <string name="tighten_vad">Детектор голоса</string>
+    <string name="tighten_punch">Приближение на каждом 2-м куске</string>
+    <string name="tighten_this">Этот клип</string>
+    <string name="tighten_all">Все клипы</string>
+    <string name="tighten_restore">Вернуть всё</string>
+    <string name="tighten_hint">Красные зоны вырезаны. Нажмите на зону, чтобы вернуть её.</string>
+    <string name="analyzing">Слушаю… %1$d%%</string>
+    <string name="cancel">Отмена</string>
+
+    <string name="order_title">Порядок</string>
+    <string name="move_left">Влево</string>
+    <string name="move_right">Вправо</string>
+
+    <string name="done">Готово</string>
+    <string name="export_title">Сборка видео</string>
+    <string name="export_running">Собираю… %1$d%%</string>
+    <string name="export_done">Сохранено в Movies/Vokadr</string>
+    <string name="export_failed">Ошибка сборки: %1$s</string>
+    <string name="export_open">Открыть</string>
+    <string name="export_share">Поделиться</string>
+    <string name="close">Закрыть</string>
+    <string name="export_keep_open">Не закрывайте приложение во время сборки.</string>
+
+    <string name="msg_unreadable">Некоторые файлы не удалось прочитать</string>
+    <string name="msg_split_edge">Поставьте линию воспроизведения внутрь клипа, чтобы разрезать</string>
+    <string name="msg_cuts">Убрано пауз: %1$d</string>
+    <string name="msg_error">Ошибка: %1$s</string>
+    <string name="msg_storage_denied">Чтобы сохранить видео, нужен доступ к памяти</string>
+    <string name="play">Играть</string>
+    <string name="pause">Пауза</string>
+    <string name="zoom_in">Крупнее</string>
+    <string name="zoom_out">Мельче</string>
+</resources>

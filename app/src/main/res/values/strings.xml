@@ -1,4 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Vokadr</string>
+    <string name="export">Render</string>
+    <string name="empty_title">Start a new reel</string>
+    <string name="empty_body">Pick one or more videos. Vokadr builds a 9:16 timeline from them.</string>
+    <string name="pick_videos">Choose videos</string>
+    <string name="loading">Loading…</string>
+
+    <string name="tool_add">Add</string>
+    <string name="tool_trim">Bounds</string>
+    <string name="tool_split">Slice</string>
+    <string name="tool_speed">Tempo</string>
+    <string name="tool_volume">Loudness</string>
+    <string name="tool_clean">Clean voice</string>
+    <string name="tool_tighten">No pauses</string>
+    <string name="tool_order">Order</string>
+    <string name="tool_delete">Drop</string>
+    <string name="select_clip_hint">Tap a clip on the timeline to edit it</string>
+
+    <string name="trim_title">Clip bounds</string>
+    <string name="speed_title">Tempo</string>
+    <string name="volume_title">Loudness</string>
+    <string name="clean_title">Clean voice</string>
+    <string name="clean_enable">Remove background noise</string>
+    <string name="clean_strength">Strength</string>
+    <string name="clean_engine">Engine: %1$s</string>
+    <string name="clean_all">Apply to all clips</string>
+    <string name="ab_original">Before</string>
+    <string name="ab_cleaned">After</string>
+    <string name="ab_stop">Stop</string>
+    <string name="ab_hint">Listen to the first 6 s of the clip</string>
+
+    <string name="tighten_title">No pauses</string>
+    <string name="tighten_threshold">Silence below: %1$d dB</string>
+    <string name="tighten_min_pause">Shortest pause: %1$.2f s</string>
+    <string name="tighten_padding">Air around speech: %1$.2f s</string>
+    <string name="tighten_vad">Use voice detector</string>
+    <string name="tighten_punch">Punch-in zoom on every 2nd piece</string>
+    <string name="tighten_this">This clip</string>
+    <string name="tighten_all">All clips</string>
+    <string name="tighten_restore">Restore all</string>
+    <string name="tighten_hint">Red zones are removed. Tap one to bring it back.</string>
+    <string name="analyzing">Listening… %1$d%%</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="order_title">Order</string>
+    <string name="move_left">Move left</string>
+    <string name="move_right">Move right</string>
+
+    <string name="done">Done</string>
+    <string name="export_title">Render video</string>
+    <string name="export_running">Rendering… %1$d%%</string>
+    <string name="export_done">Saved to Movies/Vokadr</string>
+    <string name="export_failed">Render failed: %1$s</string>
+    <string name="export_open">Open</string>
+    <string name="export_share">Share</string>
+    <string name="close">Close</string>
+    <string name="export_keep_open">Keep the app open while rendering.</string>
+
+    <string name="msg_unreadable">Some files could not be read</string>
+    <string name="msg_split_edge">Move the playhead inside a clip to slice it</string>
+    <string name="msg_cuts">Pauses removed: %1$d</string>
+    <string name="msg_error">Error: %1$s</string>
+    <string name="msg_storage_denied">Storage permission is needed to save the video</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
 </resources>

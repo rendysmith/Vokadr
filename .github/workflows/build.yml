@@ -9,6 +9,10 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash  # explicit bash => -eo pipefail, so `| tee` keeps failures
+
 env:
   NDK_VERSION: "27.2.12479018"
 
@@ -31,10 +35,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Unit tests
-        run: ./gradlew --no-daemon -q :core:test :app:testDebugUnitTest
+        run: ./gradlew --no-daemon -q :core:test :app:testDebugUnitTest 2>&1 | tee -a build.log
 
       - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleDebug 2>&1 | tee -a build.log
+
+      - name: Report build errors as annotations
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong|FAILED|Exception" build.log | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
 
       - uses: actions/upload-artifact@v5
         with:

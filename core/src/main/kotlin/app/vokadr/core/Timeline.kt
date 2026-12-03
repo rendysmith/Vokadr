@@ -32,6 +32,9 @@ data class Clip(
         return if (active.isEmpty()) kept else RangeMath.dropShort(kept, minSegmentUs)
     }
 
+    /** Length on the editing timeline: the trimmed part (cuts still visible), scaled by speed. */
+    val displayDurationUs: Long get() = (trimmedDurationUs / speed).toLong()
+
     /** Duration on the output timeline (after cuts and speed). */
     val outputDurationUs: Long get() = (RangeMath.totalDuration(keptRanges()) / speed).toLong()
 }
@@ -103,4 +106,46 @@ data class Timeline(val clips: List<Clip> = emptyList()) {
         val last = clips.lastOrNull() ?: return null
         return clips.lastIndex to last.trimEndUs
     }
+
+    // ---- Display coordinates: clips laid end to end, cuts still visible, speed applied. ----
+
+    val displayDurationUs: Long get() = clips.sumOf { it.displayDurationUs }
+
+    fun displayStartOf(index: Int): Long = clips.take(index).sumOf { it.displayDurationUs }
+
+    /** Display time -> (clip index, source time). */
+    fun displayToSource(displayUs: Long): Pair<Int, Long>? {
+        if (clips.isEmpty()) return null
+        var acc = 0L
+        for ((i, c) in clips.withIndex()) {
+            val d = c.displayDurationUs
+            if (displayUs < acc + d || i == clips.lastIndex) {
+                val local = (displayUs - acc).coerceIn(0, d)
+                return i to (c.trimStartUs + (local * c.speed).toLong()).coerceAtMost(c.trimEndUs)
+            }
+            acc += d
+        }
+        return null
+    }
+
+    fun sourceToDisplay(index: Int, sourceUs: Long): Long {
+        val c = clips.getOrNull(index) ?: return 0
+        return displayStartOf(index) + ((sourceUs - c.trimStartUs) / c.speed).toLong()
+    }
+
+    /** Every playable segment in order; [ordinal] counts segments across the whole timeline. */
+    fun segments(): List<Segment> {
+        val out = ArrayList<Segment>()
+        clips.forEachIndexed { i, c ->
+            for (r in c.keptRanges()) out += Segment(i, c, r, out.size)
+        }
+        return out
+    }
+}
+
+/** A continuous piece of a clip that will be played/exported. */
+data class Segment(val clipIndex: Int, val clip: Clip, val range: TimeRange, val ordinal: Int) {
+    val outputDurationUs: Long get() = (range.durationUs / clip.speed).toLong()
+    /** Punch-in zoom is applied to every second segment of a clip that has cuts. */
+    val punchIn: Boolean get() = ordinal % 2 == 1
 }

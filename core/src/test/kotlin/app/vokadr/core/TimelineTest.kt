@@ -51,3 +51,23 @@ class TimelineTest {
         assertEquals(1 to 500_000L, t.locate(9_500_000))
     }
 }
+
+class DisplayMappingTest {
+    @Test
+    fun displayRoundTrip() {
+        val t = Timeline(listOf(Clip(1, "a", 4_000_000, speed = 2f), Clip(2, "b", 3_000_000, trimStartUs = 1_000_000)))
+        assertEquals(4_000_000L, t.displayDurationUs)
+        assertEquals(0 to 2_000_000L, t.displayToSource(1_000_000))
+        assertEquals(1 to 1_500_000L, t.displayToSource(2_500_000))
+        assertEquals(2_500_000L, t.sourceToDisplay(1, 1_500_000))
+        assertEquals(1_000_000L, t.sourceToDisplay(0, 2_000_000))
+    }
+
+    @Test
+    fun segmentsAreNumberedAcrossClips() {
+        val c = Clip(1, "a", 3_000_000, cuts = listOf(Cut(TimeRange(1_000_000, 2_000_000))))
+        val s = Timeline(listOf(c, Clip(2, "b", 1_000_000))).segments()
+        assertEquals(listOf(0, 1, 2), s.map { it.ordinal })
+        assertEquals(listOf(false, true, false), s.map { it.punchIn })
+    }
+}

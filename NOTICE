@@ -1,0 +1,26 @@
+Vokadr
+Copyright 2026 the Vokadr authors
+
+This product includes third-party software:
+
+1. RNNoise — https://github.com/xiph/rnnoise (v0.1.1, vendored in app/src/main/cpp/rnnoise)
+   Copyright (c) 2017 Jean-Marc Valin, Mozilla, Xiph.Org Foundation and contributors
+   License: BSD 3-Clause (full text in app/src/main/cpp/rnnoise/COPYING)
+   Includes KISS FFT (BSD 3-Clause) and code derived from Opus/CELT (BSD).
+
+2. AndroidX Media3 (ExoPlayer, Transformer, Effect) — https://github.com/androidx/media
+   License: Apache License 2.0
+
+3. Jetpack Compose, Material 3, AndroidX Core/Activity/Lifecycle — https://developer.android.com/jetpack
+   License: Apache License 2.0
+
+4. Material Symbols / Material Icons (androidx.compose.material:material-icons-extended)
+   License: Apache License 2.0
+
+5. Kotlin standard library and kotlinx.coroutines — https://kotlinlang.org
+   License: Apache License 2.0
+
+6. JUnit 4 (tests only) — License: Eclipse Public License 1.0
+
+The Vokadr logo, colour palette, layout and tool names are original work of this project.
+No assets, LUTs, effects, fonts or icons from other video editors are used.

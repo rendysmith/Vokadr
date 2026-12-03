@@ -38,7 +38,7 @@ jobs:
         run: ./gradlew --no-daemon -q :core:test :app:testDebugUnitTest 2>&1 | tee -a build.log
 
       - name: Build debug APK
-        run: ./gradlew --no-daemon assembleDebug 2>&1 | tee -a build.log
+        run: ./gradlew --no-daemon --continue assembleDebug 2>&1 | tee -a build.log
 
       - name: Report build errors as annotations
         if: failure()

@@ -26,7 +26,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                cFlags += listOf("-O3", "-ffast-math")
+                cFlags += listOf("-O3")
             }
         }
     }

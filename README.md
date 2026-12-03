@@ -7,7 +7,13 @@ Android-редактор вертикальных видео (9:16) для ро�
 
 *English summary: Android vertical video editor with RNNoise voice cleanup, automatic pause removal, basic timeline editing and H.264/AAC export. Built entirely in GitHub Actions.*
 
-## Как скачать APK
+## Скачать APK
+
+**[⬇ Vokadr.apk — последняя сборка](https://github.com/rendysmith/Vokadr/releases/download/latest/Vokadr.apk)**
+(страница релиза: [Releases → latest](https://github.com/rendysmith/Vokadr/releases/tag/latest)). Файл обновляется после каждой успешной сборки в `main`.
+Если заданы секреты подписи, рядом появляется `Vokadr-signed.apk`.
+
+## Как скачать APK из Actions (запасной вариант)
 
 1. Откройте вкладку **Actions** репозитория → workflow **Build APK**.
 2. Выберите последний зелёный запуск.

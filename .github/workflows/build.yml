@@ -9,6 +9,9 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write  # needed to publish the APK to GitHub Releases
+
 defaults:
   run:
     shell: bash  # explicit bash => -eo pipefail, so `| tee` keeps failures
@@ -52,6 +55,18 @@ jobs:
           name: Vokadr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish APK to the "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk Vokadr.apk
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest Vokadr.apk \
+            --target "$GITHUB_SHA" \
+            --title "Vokadr (latest build)" \
+            --notes "Automatic build of commit ${GITHUB_SHA::7}. Download **Vokadr.apk** and install it on your Android phone."
 
       - uses: actions/upload-artifact@v5
         if: failure()
@@ -105,3 +120,11 @@ jobs:
           name: Vokadr-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Attach signed APK to the "latest" release
+        if: env.HAS_KEYSTORE == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/*.apk Vokadr-signed.apk
+          gh release upload latest Vokadr-signed.apk --clobber

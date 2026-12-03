@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vokadr logo: a "V" built from two frame strips with a voice wave dot. Original artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- left strip -->
+    <path android:fillColor="#FF6B4A"
+        android:pathData="M33,34 L42,34 L54,70 L49.5,78 Z" />
+    <!-- right strip -->
+    <path android:fillColor="#4FD1B0"
+        android:pathData="M75,34 L66,34 L54,70 L58.5,78 Z" />
+    <!-- voice wave bars -->
+    <path android:fillColor="#F4E9DA"
+        android:pathData="M51,30 h2.4 v14 h-2.4z M55.4,26 h2.4 v22 h-2.4z M47,34 h2 v6 h-2z M59.8,33 h2 v8 h-2z" />
+</vector>

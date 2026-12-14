@@ -1,6 +1,9 @@
 package app.vokadr.core
 
+import kotlinx.serialization.Serializable
+
 /** Half-open time interval [startUs, endUs) in microseconds. */
+@Serializable
 data class TimeRange(val startUs: Long, val endUs: Long) {
     init {
         require(endUs >= startUs) { "endUs ($endUs) < startUs ($startUs)" }

@@ -79,13 +79,14 @@ class DenoiseAudioProcessor(
 }
 
 /**
- * Applies a constant gain plus short fades at both ends of a segment (anti-click for jump cuts).
- * Works on PCM16 with any channel count.
+ * Applies a constant gain plus fades at the start and end of a segment
+ * (short ones are anti-click for jump cuts, long ones are music fade-in/out). PCM16, any channels.
  */
 class EnvelopeAudioProcessor(
     private val gain: Float,
     private val segmentDurationUs: Long,
-    private val fadeUs: Long,
+    private val fadeInUs: Long,
+    private val fadeOutUs: Long = fadeInUs,
 ) : BaseAudioProcessor() {
     private var frames = 0L
 
@@ -96,6 +97,13 @@ class EnvelopeAudioProcessor(
         return inputAudioFormat
     }
 
+    private fun fade(posUs: Long): Float {
+        var g = 1f
+        if (fadeInUs > 0) g = minOf(g, posUs.toFloat() / fadeInUs)
+        if (fadeOutUs > 0) g = minOf(g, (segmentDurationUs - posUs).toFloat() / fadeOutUs)
+        return g.coerceIn(0f, 1f)
+    }
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         val ch = inputAudioFormat.channelCount
         val rate = inputAudioFormat.sampleRate
@@ -104,8 +112,7 @@ class EnvelopeAudioProcessor(
         val out = replaceOutputBuffer(count * 2)
         var i = 0
         while (i < count) {
-            val posUs = frames * 1_000_000L / rate
-            val g = gain * AudioMath.edgeFadeGain(posUs, segmentDurationUs, fadeUs)
+            val g = gain * fade(frames * 1_000_000L / rate)
             for (c in 0 until ch) {
                 if (i >= count) break
                 out.putShort((shorts.get() * g).toInt().coerceIn(-32768, 32767).toShort())
@@ -118,4 +125,31 @@ class EnvelopeAudioProcessor(
     }
 
     override fun onFlush() { frames = 0 }
+}
+
+/** "Studio voice" EQ + compressor ([VoiceEnhancer]) as a Media3 processor. PCM16, any channels. */
+class EnhanceAudioProcessor(private val amount: Float = 1f) : BaseAudioProcessor() {
+    private var enhancer: app.vokadr.core.VoiceEnhancer? = null
+
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val shorts = inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer()
+        val count = shorts.remaining()
+        val f = FloatArray(count) { shorts.get() / 32768f }
+        val e = enhancer ?: app.vokadr.core.VoiceEnhancer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, amount)
+            .also { enhancer = it }
+        e.process(f)
+        val out = replaceOutputBuffer(count * 2)
+        for (v in f) out.putShort((v * 32767f).toInt().coerceIn(-32768, 32767).toShort())
+        inputBuffer.position(inputBuffer.limit())
+        out.flip()
+    }
+
+    override fun onFlush() { enhancer = null }
 }

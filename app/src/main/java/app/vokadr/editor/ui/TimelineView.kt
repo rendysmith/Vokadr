@@ -6,6 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,7 +50,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vokadr.core.Clip
-import app.vokadr.core.Timeline
 import app.vokadr.editor.ui.theme.Vk
 
 /**
@@ -54,19 +58,20 @@ import app.vokadr.editor.ui.theme.Vk
  */
 @Composable
 fun TimelineView(
-    timeline: Timeline,
-    selectedId: Long?,
-    playheadUs: Long,
-    playing: Boolean,
+    s: EditorState,
     dpPerSec: Float,
     thumbs: Map<Long, List<Bitmap>>,
     onScrub: (Long) -> Unit,
     onScrubEnd: () -> Unit,
-    onSelect: (Long) -> Unit,
+    onSelect: (Sel?) -> Unit,
     onToggleCut: (Long, Int) -> Unit,
+    onMoveItem: (Sel, Long) -> Unit,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val timeline = s.timeline
+    val playheadUs = s.playheadUs
+    val playing = s.playing
     val density = LocalDensity.current
     val pxPerUs = with(density) { dpPerSec.dp.toPx() } / 1_000_000f
     val scroll = rememberScrollState()
@@ -94,14 +99,23 @@ fun TimelineView(
         val half = maxWidth / 2
         Row(
             Modifier.fillMaxSize().horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             Spacer(Modifier.width(half))
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Ruler(timeline.displayDurationUs, dpPerSec)
+                // Overlay (picture-in-picture) tracks above the main track, like layers.
+                timeline.overlays.forEach { o ->
+                    TrackItem(
+                        label = "PiP", startUs = o.startUs, durationUs = o.durationUs, dpPerSec = dpPerSec,
+                        color = Vk.Mint, selected = s.sel == Sel.OverlaySel(o.id),
+                        onClick = { onSelect(Sel.OverlaySel(o.id)) },
+                        onMove = { onMoveItem(Sel.OverlaySel(o.id), it) },
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     timeline.clips.forEach { c ->
-                        ClipBlock(c, c.id == selectedId, dpPerSec, thumbs[c.id].orEmpty(), { onSelect(c.id) }) { i ->
+                        ClipBlock(c, c.id == s.selectedId, dpPerSec, thumbs[c.id].orEmpty(), { onSelect(Sel.ClipSel(c.id)) }) { i ->
                             onToggleCut(c.id, i)
                         }
                         Spacer(Modifier.width(2.dp))
@@ -112,6 +126,26 @@ fun TimelineView(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Rounded.Add, null, tint = Vk.Ink) }
                 }
+                if (timeline.texts.isNotEmpty()) {
+                    Box(Modifier.height(32.dp)) {
+                        timeline.texts.forEach { t ->
+                            TrackItem(
+                                label = t.text, startUs = t.startUs, durationUs = t.durationUs, dpPerSec = dpPerSec,
+                                color = Vk.Sand, selected = s.sel == Sel.TextSel(t.id),
+                                onClick = { onSelect(Sel.TextSel(t.id)) },
+                                onMove = { onMoveItem(Sel.TextSel(t.id), it) },
+                            )
+                        }
+                    }
+                }
+                timeline.audio.forEach { a ->
+                    TrackItem(
+                        label = "♪ " + a.name, startUs = a.startUs, durationUs = a.durationUs, dpPerSec = dpPerSec,
+                        color = Vk.Coral, selected = s.sel == Sel.AudioSel(a.id), muted = a.muted,
+                        onClick = { onSelect(Sel.AudioSel(a.id)) },
+                        onMove = { onMoveItem(Sel.AudioSel(a.id), it) },
+                    )
+                }
             }
             Spacer(Modifier.width(half))
         }
@@ -121,6 +155,47 @@ fun TimelineView(
             Modifier.align(Alignment.TopCenter).offset(y = 2.dp).size(10.dp)
                 .clip(RoundedCornerShape(2.dp)).background(Vk.Mint)
         )
+    }
+}
+
+/** An item on a secondary track. Long-press and drag to move it in time. */
+@Composable
+private fun TrackItem(
+    label: String,
+    startUs: Long,
+    durationUs: Long,
+    dpPerSec: Float,
+    color: Color,
+    selected: Boolean,
+    muted: Boolean = false,
+    onClick: () -> Unit,
+    onMove: (Long) -> Unit,
+) {
+    val density = LocalDensity.current
+    var dragUs by remember { mutableStateOf(0L) }
+    val start = startUs + dragUs
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        Modifier.padding(vertical = 2.dp)
+            .offset(x = (start / 1_000_000f * dpPerSec).dp)
+            .width((durationUs / 1_000_000f * dpPerSec).dp.coerceAtLeast(12.dp)).height(28.dp)
+            .clip(shape).background(color.copy(alpha = if (muted) 0.18f else 0.38f))
+            .border(if (selected) 2.dp else 0.dp, if (selected) Vk.Sand else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .pointerInput(startUs, dpPerSec) {
+                val pxPerUs = with(density) { dpPerSec.dp.toPx() } / 1_000_000f
+                detectDragGesturesAfterLongPress(
+                    onDragEnd = { onMove(startUs + dragUs); dragUs = 0 },
+                    onDragCancel = { dragUs = 0 },
+                ) { change, drag ->
+                    change.consume()
+                    dragUs = maxOf(-startUs, dragUs + (drag.x / pxPerUs).toLong())
+                }
+            }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, color = Vk.Sand, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -172,8 +247,10 @@ private fun ClipBlock(
         }
         // Removed pauses: coral hatching; restored ones: outlined only.
         clip.cuts.forEachIndexed { i, cut ->
-            val x = ((cut.range.startUs - clip.trimStartUs) / clip.speed / 1_000_000f * dpPerSec).dp
-            val w = (cut.range.durationUs / clip.speed / 1_000_000f * dpPerSec).dp.coerceAtLeast(3.dp)
+            val a = clip.sourceToLocalDisplay(cut.range.startUs)
+            val b = clip.sourceToLocalDisplay(cut.range.endUs)
+            val x = (a / 1_000_000f * dpPerSec).dp
+            val w = ((b - a) / 1_000_000f * dpPerSec).dp.coerceAtLeast(3.dp)
             Box(
                 Modifier.offset(x = x).width(w).fillMaxHeight()
                     .background(if (cut.restored) Vk.Mint.copy(alpha = 0.18f) else Vk.CutTint)
@@ -184,9 +261,9 @@ private fun ClipBlock(
             if (clip.denoise.enabled) {
                 Icon(Icons.Rounded.AutoFixHigh, null, tint = Vk.Mint, modifier = Modifier.size(14.dp))
             }
-            if (clip.speed != 1f) {
+            if (clip.speed != 1f || clip.curve != null) {
                 Text(
-                    "%.2g×".format(clip.speed), color = Vk.Sand, fontSize = 10.sp,
+                    if (clip.curve != null) "∿" else "%.2g×".format(clip.speed), color = Vk.Sand, fontSize = 10.sp,
                     modifier = Modifier.background(Vk.Ink.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 3.dp),
                 )
             }

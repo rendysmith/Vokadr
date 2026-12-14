@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Used once to download the offline speech model for auto captions. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Only needed to write into Movies/ on Android 8–9; Android 10+ uses scoped MediaStore. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

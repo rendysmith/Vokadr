@@ -11,6 +11,7 @@ import kotlin.math.sqrt
  * @param useVad if true and VAD probabilities are given, a window counts as speech when
  *   either its level is above threshold AND the VAD agrees (prob ≥ [vadThreshold]).
  */
+@kotlinx.serialization.Serializable
 data class SilenceParams(
     val thresholdDb: Float = -35f,
     val minPauseSec: Float = 0.25f,

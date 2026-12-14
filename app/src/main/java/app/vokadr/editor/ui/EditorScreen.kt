@@ -5,14 +5,16 @@ package app.vokadr.editor.ui
 import android.Manifest
 import android.content.Intent
 import android.os.Build
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,32 +23,47 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,25 +74,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import app.vokadr.editor.BuildConfig
 import app.vokadr.editor.R
 import app.vokadr.editor.export.ExportResolution
+import app.vokadr.editor.export.OverlayPlan
+import app.vokadr.editor.text.TextRenderer
 import app.vokadr.editor.ui.theme.Vk
 
 @Composable
@@ -86,10 +113,15 @@ fun EditorScreen(vm: EditorViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var dpPerSec by remember { mutableFloatStateOf(40f) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
-        vm.import(uris)
-    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { vm.import(it) }
     val pickVideos = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+    val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let { u -> vm.importOverlay(listOf(u)) } }
+    val pickOverlay = { overlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importAudio(it) }
+    val pickAudio = { audioPicker.launch(arrayOf("audio/*", "video/*")) }
+    val saveAsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let(vm::saveAs) }
+    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::open) }
+    val saveAs = { saveAsLauncher.launch(vm.suggestedFileName()) }
 
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.startExport() else vm.toastStorageDenied()
@@ -98,19 +130,21 @@ fun EditorScreen(vm: EditorViewModel) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         else vm.startExport()
     }
+    val defaultText = stringResource(R.string.text_default)
 
     // Translate view-model message codes into localized snackbars.
-    val msgUnreadable = stringResource(R.string.msg_unreadable)
-    val msgEdge = stringResource(R.string.msg_split_edge)
-    val msgStorage = stringResource(R.string.msg_storage_denied)
     val res = context.resources
     LaunchedEffect(s.message) {
         val m = s.message ?: return@LaunchedEffect
         val text = when {
-            m == "unreadable" -> msgUnreadable
-            m == "split_edge" -> msgEdge
-            m == "storage" -> msgStorage
+            m == "unreadable" -> res.getString(R.string.msg_unreadable)
+            m == "split_edge" -> res.getString(R.string.msg_split_edge)
+            m == "storage" -> res.getString(R.string.msg_storage_denied)
+            m == "restored" -> res.getString(R.string.msg_restored)
+            m == "saved" -> res.getString(R.string.msg_saved)
+            m == "noface" -> res.getString(R.string.msg_noface)
             m.startsWith("cuts:") -> res.getString(R.string.msg_cuts, m.removePrefix("cuts:").toInt())
+            m.startsWith("words:") -> res.getString(R.string.msg_words, m.removePrefix("words:").toInt())
             else -> res.getString(R.string.msg_error, m.removePrefix("error:"))
         }
         vm.messageShown()
@@ -120,46 +154,18 @@ fun EditorScreen(vm: EditorViewModel) {
     Box(Modifier.fillMaxSize().background(Vk.Ink).systemBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(
-                resolution = s.options.resolution,
-                canUndo = s.canUndo,
-                canRedo = s.canRedo,
-                onUndo = vm::undo,
-                onRedo = vm::redo,
-                canExport = s.timeline.clips.isNotEmpty(),
+                s = s,
+                onUndo = vm::undo, onRedo = vm::redo,
                 onResolution = { vm.setResolution(it) },
                 onExport = export,
+                onNew = vm::newProject,
+                onOpen = { openLauncher.launch(arrayOf("*/*")) },
+                onSave = { if (!vm.save()) saveAs() },
+                onSaveAs = saveAs,
             )
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (s.timeline.clips.isEmpty()) {
-                    EmptyState(s.importing, pickVideos)
-                } else {
-                    val punch = remember(s.timeline, s.playheadUs, s.options.punchIn) {
-                        if (!s.options.punchIn) false else {
-                            val loc = s.timeline.displayToSource(s.playheadUs)
-                            loc != null && s.timeline.segments().firstOrNull {
-                                it.clipIndex == loc.first && loc.second < it.range.endUs
-                            }?.let { it.punchIn && it.clip.cuts.any { c -> !c.restored } } == true
-                        }
-                    }
-                    Box(
-                        Modifier.padding(vertical = 8.dp).fillMaxHeight().aspectRatio(9f / 16f)
-                            .clip(RoundedCornerShape(10.dp)).background(Vk.Panel)
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    useController = false
-                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    player = vm.player
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                val k = if (punch) s.options.punchInScale else 1f
-                                scaleX = k; scaleY = k
-                            },
-                        )
-                    }
-                }
+                if (s.timeline.clips.isEmpty()) EmptyState(s.importing, pickVideos)
+                else Preview(s, vm)
             }
             if (s.timeline.clips.isNotEmpty()) {
                 Transport(
@@ -171,27 +177,26 @@ fun EditorScreen(vm: EditorViewModel) {
                     onZoom = { dpPerSec = (dpPerSec * it).coerceIn(6f, 160f) },
                 )
                 TimelineView(
-                    timeline = s.timeline,
-                    selectedId = s.selectedId,
-                    playheadUs = s.playheadUs,
-                    playing = s.playing,
+                    s = s,
                     dpPerSec = dpPerSec,
                     thumbs = thumbs,
                     onScrub = vm::scrubTo,
                     onScrubEnd = vm::scrubEnd,
-                    onSelect = vm::select,
+                    onSelect = vm::selectItem,
                     onToggleCut = vm::toggleCut,
+                    onMoveItem = vm::moveItem,
                     onAdd = pickVideos,
-                    modifier = Modifier.height(104.dp),
+                    modifier = Modifier.height(timelineHeight(s)),
                 )
                 val tool = s.tool
-                if (tool == null || s.selected == null) {
-                    ToolStrip(
-                        hasSelection = s.selected != null,
-                        onAdd = pickVideos,
-                        onTool = vm::openTool,
-                        onSplit = vm::splitAtPlayhead,
-                        onDelete = vm::delete,
+                if (tool == null) {
+                    ToolGrid(
+                        s = s,
+                        onAdd = pickVideos, onAudio = pickAudio, onOverlay = pickOverlay,
+                        onText = { vm.addText(defaultText) },
+                        onTool = vm::openTool, onSplit = vm::splitAtPlayhead,
+                        onDelete = vm::delete, onDuplicate = vm::duplicate,
+                        onBack = { vm.selectItem(null) },
                     )
                 } else {
                     ToolPanel(tool, s, vm)
@@ -203,45 +208,138 @@ fun EditorScreen(vm: EditorViewModel) {
     }
 }
 
+private fun timelineHeight(s: EditorState) =
+    (104 + 34 * (s.timeline.audio.size + s.timeline.overlays.size + if (s.timeline.texts.isEmpty()) 0 else 1)).coerceAtMost(230).dp
+
+@Composable
+private fun Preview(s: EditorState, vm: EditorViewModel) {
+    val context = LocalContext.current
+    val renderer = remember { TextRenderer(context) }
+    val plan = remember(s.timeline) { OverlayPlan.of(s.timeline) }
+    val outNow = remember(s.timeline, s.playheadUs) { s.timeline.displayToOutput(s.playheadUs) }
+    val punch = remember(s.timeline, s.playheadUs, s.options.punchIn) {
+        if (!s.options.punchIn) false else {
+            val loc = s.timeline.displayToSource(s.playheadUs)
+            loc != null && s.timeline.segments().firstOrNull {
+                it.clipIndex == loc.first && loc.second < it.range.endUs
+            }?.let { it.punchIn && it.clipHasCuts } == true
+        }
+    }
+    val editingText = s.tool == Tool.TEXT && s.selectedText != null
+    val vmNow by rememberUpdatedState(vm)
+    BoxWithConstraints(
+        Modifier.padding(vertical = 8.dp).fillMaxHeight().aspectRatio(9f / 16f)
+            .clip(RoundedCornerShape(10.dp)).background(Vk.Panel)
+    ) {
+        val wPx = constraints.maxWidth.toFloat()
+        val hPx = constraints.maxHeight.toFloat()
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    player = vm.player
+                }
+            },
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val k = if (punch) s.options.punchInScale else 1f
+                scaleX = k; scaleY = k
+            },
+        )
+        // Picture-in-picture overlays (each has its own preview player).
+        val density = LocalDensity.current
+        for ((o, start) in plan.pips) {
+            if (outNow < start || outNow >= start + o.durationUs) continue
+            val pw = wPx * o.scale
+            val ph = if (o.width > 0 && o.height > 0) pw * o.height / o.width else pw * 16f / 9f
+            val player = vm.pipPlayer(o.id)
+            AndroidView(
+                factory = { ctx -> TextureView(ctx).also { player.setVideoTextureView(it) } },
+                update = { player.setVideoTextureView(it) },
+                modifier = with(density) {
+                    Modifier.offset(x = (o.cx * wPx - pw / 2).toDp(), y = (o.cy * hPx - ph / 2).toDp())
+                        .size(pw.toDp(), ph.toDp())
+                        .clickable { vm.selectItem(Sel.OverlaySel(o.id)) }
+                },
+            )
+        }
+        // Texts and subtitles, drawn by the same renderer the export uses.
+        Canvas(
+            Modifier.fillMaxSize().then(
+                if (editingText) Modifier.pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        vmNow.updateText { it.copy(x = (it.x + drag.x / size.width).coerceIn(0f, 1f), y = (it.y + drag.y / size.height).coerceIn(0f, 1f)) }
+                    }
+                } else Modifier
+            )
+        ) {
+            drawIntoCanvas {
+                renderer.draw(
+                    it.nativeCanvas, size.width.toInt(), size.height.toInt(), outNow, plan.texts, plan.phrases,
+                    if (s.timeline.captionsVisible) s.timeline.captionStyle else null,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TopBar(
-    resolution: ExportResolution,
-    canUndo: Boolean,
-    canRedo: Boolean,
+    s: EditorState,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    canExport: Boolean,
     onResolution: (ExportResolution) -> Unit,
     onExport: () -> Unit,
+    onNew: () -> Unit,
+    onOpen: () -> Unit,
+    onSave: () -> Unit,
+    onSaveAs: () -> Unit,
 ) {
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("V", color = Vk.Coral, fontWeight = FontWeight.Black, fontSize = 22.sp)
-        Text("okadr", color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onUndo, enabled = canUndo) {
-            Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo), tint = if (canUndo) Vk.Sand else Vk.Line)
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.menu), tint = Vk.Sand) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.menu_new)) }, onClick = { menu = false; onNew() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.menu_open)) }, onClick = { menu = false; onOpen() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.menu_save)) }, onClick = { menu = false; onSave() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.menu_save_as)) }, onClick = { menu = false; onSaveAs() })
+            }
         }
-        IconButton(onClick = onRedo, enabled = canRedo) {
-            Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo), tint = if (canRedo) Vk.Sand else Vk.Line)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("V", color = Vk.Coral, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                Text("okadr", color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), color = Vk.Muted, fontSize = 10.sp)
+            }
+            Text(
+                (s.projectName.ifBlank { stringResource(R.string.untitled) }) + if (s.dirty) " •" else "",
+                color = Vk.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        // Resolution toggle: tap to switch between the two presets.
+        IconButton(onClick = onUndo, enabled = s.canUndo) {
+            Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo), tint = if (s.canUndo) Vk.Sand else Vk.Line)
+        }
+        IconButton(onClick = onRedo, enabled = s.canRedo) {
+            Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo), tint = if (s.canRedo) Vk.Sand else Vk.Line)
+        }
+        val res = s.options.resolution
         Text(
-            if (resolution == ExportResolution.P1080) "1080p" else "720p",
-            color = Vk.Sand,
-            fontSize = 13.sp,
+            if (res == ExportResolution.P1080) "1080p" else "720p",
+            color = Vk.Sand, fontSize = 12.sp,
             modifier = Modifier.clip(RoundedCornerShape(50)).background(Vk.PanelHigh)
-                .clickable {
-                    onResolution(if (resolution == ExportResolution.P1080) ExportResolution.P720 else ExportResolution.P1080)
-                }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .clickable { onResolution(if (res == ExportResolution.P1080) ExportResolution.P720 else ExportResolution.P1080) }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Button(
             onClick = onExport,
-            enabled = canExport,
+            enabled = s.timeline.clips.isNotEmpty(),
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(containerColor = Vk.Coral, contentColor = Vk.Ink),
         ) { Text(stringResource(R.string.export), fontWeight = FontWeight.Bold) }
@@ -304,25 +402,52 @@ private fun Transport(
 private data class ToolItem(val label: Int, val icon: ImageVector, val action: () -> Unit)
 
 @Composable
-private fun ToolStrip(
-    hasSelection: Boolean,
+private fun ToolGrid(
+    s: EditorState,
     onAdd: () -> Unit,
+    onAudio: () -> Unit,
+    onOverlay: () -> Unit,
+    onText: () -> Unit,
     onTool: (Tool) -> Unit,
     onSplit: () -> Unit,
     onDelete: () -> Unit,
+    onDuplicate: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    val items = buildList {
-        add(ToolItem(R.string.tool_add, Icons.Rounded.VideoLibrary, onAdd))
-        if (hasSelection) {
-            add(ToolItem(R.string.tool_clean, Icons.Rounded.AutoFixHigh) { onTool(Tool.CLEAN) })
-            add(ToolItem(R.string.tool_tighten, Icons.Rounded.Compress) { onTool(Tool.TIGHTEN) })
-            add(ToolItem(R.string.tool_split, Icons.Rounded.CallSplit, onSplit))
-            add(ToolItem(R.string.tool_trim, Icons.Rounded.Straighten) { onTool(Tool.TRIM) })
-            add(ToolItem(R.string.tool_speed, Icons.Rounded.Speed) { onTool(Tool.SPEED) })
-            add(ToolItem(R.string.tool_volume, Icons.Rounded.GraphicEq) { onTool(Tool.VOLUME) })
-            add(ToolItem(R.string.tool_order, Icons.Rounded.SwapHoriz) { onTool(Tool.ORDER) })
-            add(ToolItem(R.string.tool_delete, Icons.Rounded.DeleteOutline, onDelete))
-        }
+    val back = ToolItem(R.string.tool_back, Icons.AutoMirrored.Rounded.ArrowBack, onBack)
+    val copy = ToolItem(R.string.tool_duplicate, Icons.Rounded.ContentCopy, onDuplicate)
+    val drop = ToolItem(R.string.tool_delete, Icons.Rounded.DeleteOutline, onDelete)
+    val items: List<ToolItem> = when (s.sel) {
+        null -> listOf(
+            ToolItem(R.string.tool_add, Icons.Rounded.VideoLibrary, onAdd),
+            ToolItem(R.string.tool_audio, Icons.Rounded.MusicNote, onAudio),
+            ToolItem(R.string.tool_text, Icons.Rounded.TextFields, onText),
+            ToolItem(R.string.tool_captions, Icons.Rounded.ClosedCaption) { onTool(Tool.CAPTIONS) },
+            ToolItem(R.string.tool_overlay, Icons.Rounded.PictureInPicture, onOverlay),
+            ToolItem(R.string.tool_filters, Icons.Rounded.FilterVintage) { onTool(Tool.FILTERS) },
+            ToolItem(R.string.tool_beauty, Icons.Rounded.Face) { onTool(Tool.BEAUTY) },
+            ToolItem(R.string.tool_clean, Icons.Rounded.RecordVoiceOver) { onTool(Tool.VOICE) },
+            ToolItem(R.string.tool_tighten, Icons.Rounded.Compress) { onTool(Tool.TIGHTEN) },
+            ToolItem(R.string.tool_track, Icons.AutoMirrored.Rounded.VolumeUp) { onTool(Tool.TRACK) },
+        )
+        is Sel.ClipSel -> listOf(
+            ToolItem(R.string.tool_split, Icons.Rounded.CallSplit, onSplit),
+            ToolItem(R.string.tool_speed, Icons.Rounded.Speed) { onTool(Tool.SPEED) },
+            ToolItem(R.string.tool_volume, Icons.Rounded.GraphicEq) { onTool(Tool.VOLUME) },
+            ToolItem(R.string.tool_clean, Icons.Rounded.RecordVoiceOver) { onTool(Tool.VOICE) },
+            ToolItem(R.string.tool_tighten, Icons.Rounded.Compress) { onTool(Tool.TIGHTEN) },
+            ToolItem(R.string.tool_filters, Icons.Rounded.FilterVintage) { onTool(Tool.FILTERS) },
+            ToolItem(R.string.tool_adjust, Icons.Rounded.Tune) { onTool(Tool.ADJUST) },
+            ToolItem(R.string.tool_beauty, Icons.Rounded.Face) { onTool(Tool.BEAUTY) },
+            copy,
+            ToolItem(R.string.tool_trim, Icons.Rounded.Straighten) { onTool(Tool.TRIM) },
+            ToolItem(R.string.tool_order, Icons.Rounded.SwapHoriz) { onTool(Tool.ORDER) },
+            drop,
+            back,
+        )
+        is Sel.AudioSel -> listOf(ToolItem(R.string.tool_edit, Icons.Rounded.Edit) { onTool(Tool.AUDIO) }, copy, drop, back)
+        is Sel.OverlaySel -> listOf(ToolItem(R.string.tool_edit, Icons.Rounded.Edit) { onTool(Tool.OVERLAY) }, copy, drop, back)
+        is Sel.TextSel -> listOf(ToolItem(R.string.tool_edit, Icons.Rounded.Edit) { onTool(Tool.TEXT) }, copy, drop, back)
     }
     Column(Modifier.fillMaxWidth().background(Vk.Panel).padding(vertical = 6.dp)) {
         val perRow = 5
@@ -344,12 +469,6 @@ private fun ToolStrip(
                 }
                 repeat(perRow - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
-        }
-        if (!hasSelection) {
-            Text(
-                stringResource(R.string.select_clip_hint), color = Vk.Muted, fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
         }
     }
 }

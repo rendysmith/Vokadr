@@ -63,9 +63,10 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/*.apk Vokadr.apk
           gh release delete latest --cleanup-tag -y || true
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           gh release create latest Vokadr.apk \
             --target "$GITHUB_SHA" \
-            --title "Vokadr (latest build)" \
+            --title "Vokadr ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
             --notes "Automatic build of commit ${GITHUB_SHA::7}. Download **Vokadr.apk** and install it on your Android phone."
 
       - uses: actions/upload-artifact@v5

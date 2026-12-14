@@ -29,6 +29,25 @@ object MediaProbe {
         }
     }
 
+    /** Duration of any media (audio or video) in µs. */
+    suspend fun duration(context: Context, uri: Uri): Long? = withContext(Dispatchers.IO) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.times(1000)
+        } catch (e: Exception) {
+            null
+        } finally {
+            r.release()
+        }
+    }
+
+    fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0)?.substringBeforeLast('.') else null
+        }
+    }.getOrNull()
+
     /** A few small frames spread over [startUs, endUs) for the timeline strip. */
     suspend fun thumbnails(context: Context, uri: Uri, startUs: Long, endUs: Long, count: Int, heightPx: Int): List<Bitmap> =
         withContext(Dispatchers.IO) {

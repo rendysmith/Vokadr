@@ -20,7 +20,25 @@ This product includes third-party software:
 5. Kotlin standard library and kotlinx.coroutines — https://kotlinlang.org
    License: Apache License 2.0
 
-6. JUnit 4 (tests only) — License: Eclipse Public License 1.0
+6. Vosk speech recognition (com.alphacephei:vosk-android) — https://github.com/alphacep/vosk-api
+   License: Apache License 2.0. Speech models (vosk-model-small-ru-0.22, vosk-model-small-en-us-0.15)
+   are downloaded by the app at runtime from https://alphacephei.com/vosk/models — Apache License 2.0.
 
-The Vokadr logo, colour palette, layout and tool names are original work of this project.
-No assets, LUTs, effects, fonts or icons from other video editors are used.
+7. JNA (net.java.dev.jna:jna) — https://github.com/java-native-access/jna
+   License: Apache License 2.0 (dual-licensed with LGPL 2.1; used under Apache 2.0).
+
+8. Google ML Kit Face Detection (com.google.mlkit:face-detection) — used on-device only.
+   License: ML Kit Terms of Service, https://developers.google.com/ml-kit/terms
+
+9. kotlinx.serialization — https://github.com/Kotlin/kotlinx.serialization — Apache License 2.0
+
+10. Fonts (app/src/main/res/font), all SIL Open Font License 1.1, from https://github.com/google/fonts:
+    Montserrat (Julieta Ulanovsky et al.), Rubik (Hubert & Fischer), Oswald (Vernon Adams et al.),
+    Russo One (Jovanny Lemonad), Lobster (Pablo Impallari), Caveat (Impallari Type),
+    Comfortaa (Johan Aakerlund). License text: https://openfontlicense.org
+
+11. JUnit 4 (tests only) — License: Eclipse Public License 1.0
+
+The Vokadr logo, colour palette, layout, tool names, colour filters and face-effect shaders are
+original work of this project. No assets, LUTs, effect packs, fonts or icons from other video editors
+are used.

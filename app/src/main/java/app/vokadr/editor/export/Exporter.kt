@@ -36,7 +36,7 @@ import kotlin.coroutines.resumeWithException
 class Exporter(private val context: Context) {
 
     suspend fun export(timeline: Timeline, options: ExportOptions, onProgress: (Float) -> Unit): Uri {
-        val composition = ExportPlanner.build(timeline, options)
+        val composition = ExportPlanner.build(context, timeline, options)
         val out = File(context.cacheDir, "export_${System.currentTimeMillis()}.mp4")
         try {
             runTransformer(composition, out, options, onProgress)

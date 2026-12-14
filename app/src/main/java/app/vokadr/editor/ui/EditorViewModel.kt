@@ -6,26 +6,42 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import app.vokadr.core.AudioItem
+import app.vokadr.core.Captions
 import app.vokadr.core.Clip
 import app.vokadr.core.Cut
 import app.vokadr.core.DenoiseSettings
+import app.vokadr.core.FaceBox
+import app.vokadr.core.Look
+import app.vokadr.core.OverlayItem
+import app.vokadr.core.Project
 import app.vokadr.core.Segment
 import app.vokadr.core.SilenceParams
+import app.vokadr.core.SpeedCurve
+import app.vokadr.core.TextItem
+import app.vokadr.core.TextStyle
 import app.vokadr.core.Timeline
+import app.vokadr.core.VoiceEnhancer
+import app.vokadr.core.Word
 import app.vokadr.core.processAll
 import app.vokadr.editor.audio.AudioAnalysis
 import app.vokadr.editor.audio.AudioDecoder
 import app.vokadr.editor.audio.Denoisers
 import app.vokadr.editor.audio.LevelProfile
+import app.vokadr.editor.effects.FaceFinder
+import app.vokadr.editor.effects.LookEffects
 import app.vokadr.editor.export.ExportOptions
 import app.vokadr.editor.export.ExportResolution
 import app.vokadr.editor.export.Exporter
 import app.vokadr.editor.media.MediaProbe
+import app.vokadr.editor.project.ProjectStore
+import app.vokadr.editor.text.SpeechToText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +54,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tool { TRIM, SPEED, VOLUME, CLEAN, TIGHTEN, ORDER }
+enum class Tool { TRIM, SPEED, VOLUME, VOICE, TIGHTEN, ORDER, FILTERS, ADJUST, BEAUTY, TEXT, CAPTIONS, AUDIO, OVERLAY, TRACK }
+
+/** What the user has tapped on the timeline. */
+sealed interface Sel {
+    data class ClipSel(val id: Long) : Sel
+    data class AudioSel(val id: Long) : Sel
+    data class OverlaySel(val id: Long) : Sel
+    data class TextSel(val id: Long) : Sel
+}
 
 sealed interface ExportState {
     data object Idle : ExportState
@@ -51,7 +75,7 @@ enum class AbMode { NONE, LOADING, ORIGINAL, CLEANED }
 
 data class EditorState(
     val timeline: Timeline = Timeline(),
-    val selectedId: Long? = null,
+    val sel: Sel? = null,
     val tool: Tool? = null,
     val playing: Boolean = false,
     /** Playhead in display coordinates (cuts visible, speed applied). */
@@ -65,8 +89,18 @@ data class EditorState(
     val importing: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val projectName: String = "",
+    val dirty: Boolean = false,
+    /** Subtitle job: model download or recognition progress, null when idle. */
+    val captionJob: Float? = null,
+    val captionStage: Int = 0,
+    val captionLang: SpeechToText.Lang = SpeechToText.Lang.RU,
 ) {
+    val selectedId: Long? get() = (sel as? Sel.ClipSel)?.id
     val selected: Clip? get() = timeline.clips.firstOrNull { it.id == selectedId }
+    val selectedAudio: AudioItem? get() = (sel as? Sel.AudioSel)?.let { s -> timeline.audio.firstOrNull { it.id == s.id } }
+    val selectedOverlay: OverlayItem? get() = (sel as? Sel.OverlaySel)?.let { s -> timeline.overlays.firstOrNull { it.id == s.id } }
+    val selectedText: TextItem? get() = (sel as? Sel.TextSel)?.let { s -> timeline.texts.firstOrNull { it.id == s.id } }
 }
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -76,49 +110,184 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<EditorState> = _state.asStateFlow()
 
     val engineName: String = Denoisers.engine.name
+    private val store = ProjectStore(app)
 
     val player: ExoPlayer = ExoPlayer.Builder(app).build()
     private var segments: List<Segment> = emptyList()
     private var nextId = 1L
-    private val profiles = HashMap<Long, LevelProfile>() // per clip id, invalidated on trim/split
+    private val profiles = HashMap<Long, LevelProfile>()
     private val _thumbs = MutableStateFlow<Map<Long, List<Bitmap>>>(emptyMap())
     val thumbnails: StateFlow<Map<Long, List<Bitmap>>> = _thumbs.asStateFlow()
+
+    /** Extra players for music tracks and picture-in-picture overlays (preview only). */
+    private val auxPlayers = HashMap<Long, ExoPlayer>()
 
     private var exportJob: Job? = null
     private var analyzeJob: Job? = null
     private var abJob: Job? = null
+    private var captionJob: Job? = null
+    private var autosaveJob: Job? = null
+    private var rebuildJob: Job? = null
+    private var appliedLook: Pair<Look, FaceBox?>? = null
 
     init {
+        player.setVideoEffects(emptyList()) // enable the effects pipeline before the first prepare
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(playing = isPlaying) }
+                syncAux(force = true)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applySegmentParams()
         })
         viewModelScope.launch {
+            var tick = 0
             while (isActive) {
                 delay(33)
                 if (player.isPlaying) _state.update { it.copy(playheadUs = currentDisplayUs()) }
+                if (++tick % 8 == 0) syncAux(force = false)
+            }
+        }
+        viewModelScope.launch { restoreAutosave() }
+    }
+
+    // ================================================================ project files
+
+    private fun project(): Project {
+        val s = _state.value
+        return Project(
+            name = s.projectName, timeline = s.timeline, silence = s.silence, punchIn = s.options.punchIn,
+            resolution = if (s.options.resolution == ExportResolution.P720) 720 else 1080,
+            nextId = nextId,
+        )
+    }
+
+    private fun load(p: Project, name: String) {
+        nextId = maxOf(p.nextId, maxId(p.timeline) + 1)
+        undoStack.clear(); redoStack.clear()
+        profiles.clear()
+        _thumbs.value = emptyMap()
+        _state.update {
+            it.copy(
+                timeline = p.timeline, sel = p.timeline.clips.firstOrNull()?.let { c -> Sel.ClipSel(c.id) }, tool = null,
+                playheadUs = 0, silence = p.silence, projectName = name,
+                options = it.options.copy(punchIn = p.punchIn, resolution = if (p.resolution == 720) ExportResolution.P720 else ExportResolution.P1080),
+                canUndo = false, canRedo = false,
+            )
+        }
+        p.timeline.clips.forEach { loadThumbs(it) }
+        rebuildPlaylist()
+    }
+
+    private fun maxId(t: Timeline): Long =
+        (t.clips.map { it.id } + t.audio.map { it.id } + t.overlays.map { it.id } + t.texts.map { it.id }).maxOrNull() ?: 0
+
+    private suspend fun restoreAutosave() {
+        val p = store.readAutosave() ?: return
+        if (p.timeline.clips.isEmpty() && p.timeline.audio.isEmpty()) return
+        load(p, p.name)
+        _state.update { it.copy(dirty = store.currentUri == null) }
+        toast("restored")
+    }
+
+    private fun scheduleAutosave() {
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(1200)
+            runCatching { store.writeAutosave(project()) }
+        }
+    }
+
+    fun newProject() {
+        player.stop(); player.clearMediaItems()
+        store.currentUri = null
+        load(Project(), "")
+        _state.update { it.copy(dirty = false, sel = null) }
+        viewModelScope.launch { store.clearAutosave() }
+    }
+
+    /** Save to the current file; returns false when a "Save as" dialog is needed. */
+    fun save(): Boolean {
+        val uri = store.currentUri ?: return false
+        saveAs(uri)
+        return true
+    }
+
+    fun saveAs(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val name = store.displayName(uri)?.removeSuffix(".${Project.EXTENSION}") ?: _state.value.projectName
+                _state.update { it.copy(projectName = name) }
+                store.saveTo(uri, project())
+                store.writeAutosave(project())
+                _state.update { it.copy(dirty = false) }
+                toast("saved")
+            } catch (e: Exception) {
+                toast("error:${e.message}")
             }
         }
     }
 
-    // ---------------------------------------------------------------- import
+    fun open(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val p = store.open(uri)
+                load(p, store.displayName(uri)?.removeSuffix(".${Project.EXTENSION}") ?: p.name)
+                store.writeAutosave(project())
+                _state.update { it.copy(dirty = false) }
+            } catch (e: Exception) {
+                toast("error:${e.message}")
+            }
+        }
+    }
+
+    fun suggestedFileName(): String = (_state.value.projectName.ifBlank { "Vokadr" }) + ".${Project.EXTENSION}"
+
+    // ================================================================ import
 
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _state.update { it.copy(importing = true) }
             val clips = uris.mapNotNull { uri ->
+                store.keepMediaAccess(uri)
                 val info = MediaProbe.info(ctx, uri) ?: return@mapNotNull null
                 if (info.durationUs <= 0) return@mapNotNull null
                 Clip(nextId++, uri.toString(), info.durationUs, width = info.width, height = info.height)
             }
             if (clips.size < uris.size) toast("unreadable")
             editTimeline { it.add(clips) }
-            _state.update { s -> s.copy(importing = false, selectedId = s.selectedId ?: clips.firstOrNull()?.id) }
+            _state.update { s -> s.copy(importing = false, sel = s.sel ?: clips.firstOrNull()?.let { Sel.ClipSel(it.id) }) }
             clips.forEach { loadThumbs(it) }
+        }
+    }
+
+    /** Music, voice-over or the sound of a video, placed at the playhead on a new audio track. */
+    fun importAudio(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var at = _state.value.playheadUs
+            val items = uris.mapNotNull { uri ->
+                store.keepMediaAccess(uri)
+                val dur = MediaProbe.duration(ctx, uri) ?: return@mapNotNull null
+                AudioItem(nextId++, uri.toString(), MediaProbe.displayName(ctx, uri) ?: "Audio", dur, startUs = at).also { at += dur }
+            }
+            if (items.isEmpty()) { toast("unreadable"); return@launch }
+            editTimeline { it.copy(audio = it.audio + items) }
+            _state.update { it.copy(sel = Sel.AudioSel(items.first().id), tool = null) }
+        }
+    }
+
+    /** Picture-in-picture video placed at the playhead. */
+    fun importOverlay(uris: List<Uri>) {
+        val uri = uris.firstOrNull() ?: return
+        viewModelScope.launch {
+            store.keepMediaAccess(uri)
+            val info = MediaProbe.info(ctx, uri)
+            if (info == null) { toast("unreadable"); return@launch }
+            val item = OverlayItem(nextId++, uri.toString(), info.durationUs, startUs = _state.value.playheadUs, width = info.width, height = info.height)
+            editTimeline { it.copy(overlays = it.overlays + item) }
+            _state.update { it.copy(sel = Sel.OverlaySel(item.id), tool = Tool.OVERLAY) }
         }
     }
 
@@ -130,7 +299,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------------------------------------------------------------- editing
+    // ================================================================ editing + history
+
+    private val undoStack = ArrayDeque<Timeline>()
+    private val redoStack = ArrayDeque<Timeline>()
+    private var lastEditAt = 0L
 
     private fun editTimeline(f: (Timeline) -> Timeline) {
         val before = _state.value.timeline
@@ -151,21 +324,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 playheadUs = keepUs.coerceAtMost(after.displayDurationUs),
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = false,
+                dirty = true,
             )
         }
-        // Debounced: sliders (trim, speed, volume) fire many edits per second.
+        scheduleRebuild(120)
+        scheduleAutosave()
+    }
+
+    private fun scheduleRebuild(delayMs: Long) {
         rebuildJob?.cancel()
         rebuildJob = viewModelScope.launch {
-            delay(120)
+            delay(delayMs)
             rebuildPlaylist()
         }
     }
-
-    private var rebuildJob: Job? = null
-
-    private val undoStack = ArrayDeque<Timeline>()
-    private val redoStack = ArrayDeque<Timeline>()
-    private var lastEditAt = 0L
 
     fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
@@ -185,10 +357,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s ->
             s.copy(
                 timeline = t,
-                selectedId = if (t.clips.any { it.id == s.selectedId }) s.selectedId else t.clips.firstOrNull()?.id,
+                sel = s.sel?.takeIf { selExists(t, it) } ?: t.clips.firstOrNull()?.let { Sel.ClipSel(it.id) },
                 playheadUs = s.playheadUs.coerceAtMost(t.displayDurationUs),
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
+                dirty = true,
             )
         }
         val oldById = old.clips.associateBy { it.id }
@@ -199,14 +372,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 loadThumbs(c)
             }
         }
-        rebuildJob?.cancel()
-        rebuildJob = viewModelScope.launch {
-            delay(60)
-            rebuildPlaylist()
-        }
+        scheduleRebuild(60)
+        scheduleAutosave()
     }
 
-    fun select(id: Long?) = _state.update { it.copy(selectedId = id, tool = if (id == null) null else it.tool) }
+    private fun selExists(t: Timeline, s: Sel) = when (s) {
+        is Sel.ClipSel -> t.clips.any { it.id == s.id }
+        is Sel.AudioSel -> t.audio.any { it.id == s.id }
+        is Sel.OverlaySel -> t.overlays.any { it.id == s.id }
+        is Sel.TextSel -> t.texts.any { it.id == s.id }
+    }
+
+    fun select(id: Long?) = selectItem(id?.let { Sel.ClipSel(it) })
+
+    fun selectItem(s: Sel?) = _state.update {
+        val tool = when (s) {
+            null -> null
+            is Sel.TextSel -> if (it.tool == Tool.TEXT) Tool.TEXT else null
+            else -> null
+        }
+        it.copy(sel = s, tool = tool)
+    }
+
     fun openTool(t: Tool?) = _state.update { it.copy(tool = t) }
 
     fun splitAtPlayhead() {
@@ -222,9 +409,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete() {
-        val id = _state.value.selectedId ?: return
-        editTimeline { it.delete(id) }
-        _state.update { it.copy(selectedId = it.timeline.clips.firstOrNull()?.id, tool = null) }
+        when (val s = _state.value.sel ?: return) {
+            is Sel.ClipSel -> editTimeline { it.delete(s.id) }
+            is Sel.AudioSel -> editTimeline { t -> t.copy(audio = t.audio.filterNot { it.id == s.id }) }
+            is Sel.OverlaySel -> editTimeline { t -> t.copy(overlays = t.overlays.filterNot { it.id == s.id }) }
+            is Sel.TextSel -> editTimeline { t -> t.copy(texts = t.texts.filterNot { it.id == s.id }) }
+        }
+        _state.update { it.copy(sel = null, tool = null) }
+    }
+
+    /** Copies the selected item: clips go right after themselves, track items after their end. */
+    fun duplicate() {
+        val id = nextId++
+        when (val s = _state.value.sel ?: return) {
+            is Sel.ClipSel -> {
+                editTimeline { it.duplicate(s.id, id) }
+                _state.value.timeline.clips.firstOrNull { it.id == id }?.let { loadThumbs(it) }
+                _state.update { it.copy(sel = Sel.ClipSel(id)) }
+            }
+            is Sel.AudioSel -> editTimeline { t ->
+                val a = t.audio.first { it.id == s.id }
+                t.copy(audio = t.audio + a.copy(id = id, startUs = a.startUs + a.durationUs))
+            }.also { _state.update { it.copy(sel = Sel.AudioSel(id)) } }
+            is Sel.OverlaySel -> editTimeline { t ->
+                val o = t.overlays.first { it.id == s.id }
+                t.copy(overlays = t.overlays + o.copy(id = id, startUs = o.startUs + o.durationUs))
+            }.also { _state.update { it.copy(sel = Sel.OverlaySel(id)) } }
+            is Sel.TextSel -> editTimeline { t ->
+                val x = t.texts.first { it.id == s.id }
+                t.copy(texts = t.texts + x.copy(id = id, startUs = x.startUs + x.durationUs))
+            }.also { _state.update { it.copy(sel = Sel.TextSel(id)) } }
+        }
     }
 
     fun move(delta: Int) { val id = _state.value.selectedId ?: return; editTimeline { it.move(id, delta) } }
@@ -238,16 +453,66 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         _state.value.selected?.let { profiles.remove(it.id); loadThumbs(it) }
     }
 
-    fun setSpeed(v: Float) = updateSelected { it.copy(speed = v) }
-    fun setVolume(v: Float) = updateSelected { it.copy(volume = v) }
-    fun setDenoise(d: DenoiseSettings) = updateSelected { it.copy(denoise = d) }
+    /** Clips a tool acts on: the selected clip, or every clip when nothing is selected. */
+    private fun targets(): List<Long> = _state.value.selectedId?.let { listOf(it) } ?: _state.value.timeline.clips.map { it.id }
+
+    private fun updateTargets(f: (Clip) -> Clip) {
+        val ids = targets().toSet()
+        editTimeline { t -> t.copy(clips = t.clips.map { if (it.id in ids) f(it) else it }) }
+    }
+
+    fun setSpeed(v: Float) = updateTargets { it.copy(speed = v, curve = null) }
+    fun setCurve(c: SpeedCurve?) = updateTargets { it.copy(curve = c) }
+    fun setVolume(v: Float) = updateTargets { it.copy(volume = v) }
+    fun setDenoise(d: DenoiseSettings) = updateTargets { it.copy(denoise = d) }
+    fun setEnhance(on: Boolean) = updateTargets { it.copy(enhance = on) }
     fun setDenoiseAll(enabled: Boolean) = editTimeline { t ->
         t.copy(clips = t.clips.map { it.copy(denoise = it.denoise.copy(enabled = enabled)) })
     }
 
-    private fun updateSelected(f: (Clip) -> Clip) {
-        val id = _state.value.selectedId ?: return
-        editTimeline { it.update(id, f) }
+    fun setLook(f: (Look) -> Look) {
+        updateTargets { it.copy(look = f(it.look)) }
+        val needFace = _state.value.timeline.clips.filter { it.id in targets() && it.look.lift > 0f && it.face == null }
+        needFace.forEach { c -> findFace(c) }
+    }
+
+    private val faceJobs = HashSet<Long>()
+    private fun findFace(c: Clip) {
+        if (!faceJobs.add(c.id)) return
+        viewModelScope.launch {
+            val box = runCatching { FaceFinder.find(ctx, Uri.parse(c.uri), c.trimStartUs, c.trimEndUs) }.getOrNull()
+            faceJobs.remove(c.id)
+            if (box != null) {
+                // Not an undo step: it is derived data.
+                _state.update { s -> s.copy(timeline = s.timeline.update(c.id) { it.copy(face = box) }) }
+                appliedLook = null
+                applySegmentParams()
+                scheduleAutosave()
+            } else toast("noface")
+        }
+    }
+
+    fun setMainVolume(v: Float) = editTimeline { it.copy(mainVolume = v) }
+    fun setMainMuted(m: Boolean) = editTimeline { it.copy(mainMuted = m) }
+
+    fun updateAudio(f: (AudioItem) -> AudioItem) {
+        val id = (_state.value.sel as? Sel.AudioSel)?.id ?: return
+        editTimeline { it.updateAudio(id, f) }
+    }
+
+    fun updateOverlay(f: (OverlayItem) -> OverlayItem) {
+        val id = (_state.value.sel as? Sel.OverlaySel)?.id ?: return
+        editTimeline { it.updateOverlay(id, f) }
+    }
+
+    fun moveItem(s: Sel, startUs: Long) = editTimeline { t ->
+        val v = startUs.coerceAtLeast(0)
+        when (s) {
+            is Sel.AudioSel -> t.updateAudio(s.id) { it.copy(startUs = v) }
+            is Sel.OverlaySel -> t.updateOverlay(s.id) { it.copy(startUs = v) }
+            is Sel.TextSel -> t.updateText(s.id) { it.copy(startUs = v) }
+            is Sel.ClipSel -> t
+        }
     }
 
     fun toggleCut(clipId: Long, cutIndex: Int) = editTimeline { t ->
@@ -259,19 +524,83 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreAllCuts() = editTimeline { t -> t.copy(clips = t.clips.map { it.copy(cuts = emptyList()) }) }
 
     fun setSilenceParams(p: SilenceParams) {
-        _state.update { it.copy(silence = p) }
+        _state.update { it.copy(silence = p, dirty = true) }
+        scheduleAutosave()
     }
 
-    fun setOptions(o: ExportOptions) = _state.update { it.copy(options = o) }
+    fun setOptions(o: ExportOptions) {
+        _state.update { it.copy(options = o) }
+        scheduleAutosave()
+    }
 
-    // ---------------------------------------------------------------- silence removal
+    // ================================================================ texts and subtitles
+
+    fun addText(defaultText: String) {
+        val item = TextItem(nextId++, defaultText, startUs = _state.value.playheadUs)
+        editTimeline { it.copy(texts = it.texts + item) }
+        _state.update { it.copy(sel = Sel.TextSel(item.id), tool = Tool.TEXT) }
+    }
+
+    fun updateText(f: (TextItem) -> TextItem) {
+        val id = (_state.value.sel as? Sel.TextSel)?.id ?: return
+        editTimeline { it.updateText(id, f) }
+    }
+
+    fun setCaptionStyle(st: TextStyle) = editTimeline { it.copy(captionStyle = st) }
+    fun setCaptionsVisible(v: Boolean) = editTimeline { it.copy(captionsVisible = v) }
+    fun setCaptionLang(l: SpeechToText.Lang) = _state.update { it.copy(captionLang = l) }
+    fun clearCaptions() = editTimeline { t -> t.copy(clips = t.clips.map { it.copy(words = emptyList()) }) }
+
+    /** Replaces one subtitle line of a clip ([start], [end] in source time). */
+    fun editPhrase(clipId: Long, start: Long, end: Long, text: String) = editTimeline { t ->
+        t.update(clipId) { c ->
+            val keep = c.words.filter { it.endUs <= start || it.startUs >= end }
+            c.copy(words = (keep + Captions.retime(start, end, text)).sortedBy { it.startUs })
+        }
+    }
+
+    /** Downloads the speech model if needed and recognizes speech in every clip. */
+    fun autoCaptions() {
+        captionJob?.cancel()
+        captionJob = viewModelScope.launch {
+            val lang = _state.value.captionLang
+            try {
+                if (!SpeechToText.isModelReady(ctx, lang)) {
+                    _state.update { it.copy(captionJob = 0f, captionStage = 1) }
+                    SpeechToText.ensureModel(ctx, lang) { p -> _state.update { it.copy(captionJob = p) } }
+                }
+                val clips = _state.value.timeline.clips
+                val result = HashMap<Long, List<Word>>()
+                clips.forEachIndexed { i, c ->
+                    _state.update { it.copy(captionJob = i.toFloat() / clips.size, captionStage = 2) }
+                    result[c.id] = try {
+                        SpeechToText.transcribe(ctx, c, lang) { p -> _state.update { it.copy(captionJob = (i + p) / clips.size) } }
+                    } catch (e: AudioDecoder.NoAudioTrackException) {
+                        emptyList()
+                    }
+                }
+                editTimeline { t -> t.copy(clips = t.clips.map { c -> result[c.id]?.let { c.copy(words = it) } ?: c }, captionsVisible = true) }
+                toast("words:${result.values.sumOf { it.size }}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("error:${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                _state.update { it.copy(captionJob = null, captionStage = 0) }
+            }
+        }
+    }
+
+    fun cancelCaptions() { captionJob?.cancel() }
+
+    // ================================================================ silence removal
 
     /** Finds pauses in the selected clip (or all clips) on denoised audio, then cuts them. */
     fun findPauses(allClips: Boolean) {
         analyzeJob?.cancel()
         analyzeJob = viewModelScope.launch {
             val s = _state.value
-            val targets = if (allClips) s.timeline.clips else listOfNotNull(s.selected)
+            val targets = if (allClips || s.selected == null) s.timeline.clips else listOfNotNull(s.selected)
             _state.update { it.copy(analyzing = 0f) }
             try {
                 val newCuts = HashMap<Long, List<Cut>>()
@@ -283,9 +612,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: AudioDecoder.NoAudioTrackException) {
                         null
                     }
-                    if (profile != null) {
-                        newCuts[clip.id] = AudioAnalysis.cutsFor(clip, profile, _state.value.silence)
-                    }
+                    if (profile != null) newCuts[clip.id] = AudioAnalysis.cutsFor(clip, profile, _state.value.silence)
                 }
                 editTimeline { t -> newCuts.entries.fold(t) { acc, e -> acc.update(e.key) { it.copy(cuts = e.value) } } }
                 val removed = _state.value.timeline.clips.sumOf { c -> c.cuts.count { !it.restored } }
@@ -302,10 +629,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelAnalysis() { analyzeJob?.cancel() }
 
-    // ---------------------------------------------------------------- before/after preview
+    // ================================================================ before/after preview
 
     fun playAb(cleaned: Boolean) {
-        val clip = _state.value.selected ?: return
+        val clip = _state.value.selected ?: _state.value.timeline.clips.firstOrNull() ?: return
         abJob?.cancel()
         player.pause()
         abJob = viewModelScope.launch {
@@ -313,7 +640,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(ab = AbMode.LOADING) }
                 val dry = AudioAnalysis.loadPreview(ctx, clip)
                 val audio = if (!cleaned) dry else withContext(Dispatchers.Default) {
-                    Denoisers.create().use { it.processAll(dry, clip.denoise.strength).first }
+                    var x = dry
+                    if (clip.denoise.enabled || !clip.enhance) {
+                        x = Denoisers.create().use { it.processAll(x, if (clip.denoise.enabled) clip.denoise.strength else 0.8f).first }
+                    }
+                    if (clip.enhance) VoiceEnhancer(48_000, 1).process(x)
+                    x
                 }
                 _state.update { it.copy(ab = if (cleaned) AbMode.CLEANED else AbMode.ORIGINAL) }
                 AudioAnalysis.play(audio)
@@ -329,7 +661,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopAb() { abJob?.cancel() }
 
-    // ---------------------------------------------------------------- export
+    // ================================================================ export
 
     fun startExport() {
         if (exportJob?.isActive == true) return
@@ -356,7 +688,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissExport() = _state.update { it.copy(export = ExportState.Idle) }
     fun setResolution(r: ExportResolution) = setOptions(_state.value.options.copy(resolution = r))
 
-    // ---------------------------------------------------------------- playback
+    // ================================================================ playback
 
     private fun rebuildPlaylist() {
         val t = _state.value.timeline
@@ -377,23 +709,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         player.setMediaItems(items, false)
         player.prepare()
         seekToDisplay(_state.value.playheadUs)
+        appliedLook = null
+        applySegmentParams()
         if (wasPlaying) player.play()
+        syncAux(force = true)
     }
 
     private fun applySegmentParams() {
         val seg = segments.getOrNull(player.currentMediaItemIndex) ?: return
-        player.volume = seg.clip.volume.coerceIn(0f, 1f)
-        if (player.playbackParameters.speed != seg.clip.speed) {
-            player.playbackParameters = PlaybackParameters(seg.clip.speed)
+        val t = _state.value.timeline
+        val clip = t.clips.firstOrNull { it.id == seg.clip.id } ?: seg.clip
+        player.volume = if (t.mainMuted) 0f else (clip.volume * t.mainVolume).coerceIn(0f, 1f)
+        if (player.playbackParameters.speed != seg.speed) {
+            player.playbackParameters = PlaybackParameters(seg.speed)
+        }
+        val look = clip.look to clip.face
+        if (look != appliedLook) {
+            appliedLook = look
+            val effects: List<Effect> = LookEffects.forLook(clip.look, clip.face)
+            runCatching { player.setVideoEffects(effects) }
         }
     }
 
-    /** Current segment, used by the preview to show punch-in zoom. */
-    fun currentSegment(): Segment? = segments.getOrNull(player.currentMediaItemIndex)
-
     private fun currentDisplayUs(): Long {
         val seg = segments.getOrNull(player.currentMediaItemIndex) ?: return 0
-        val src = seg.range.startUs + player.currentPosition * 1000
+        // ExoPlayer positions are media time (source time inside the clipped item), even at speed != 1.
+        val src = seg.range.startUs + (player.currentPosition * 1000).coerceIn(0, seg.range.durationUs)
         return _state.value.timeline.sourceToDisplay(seg.clipIndex, src)
     }
 
@@ -420,17 +761,55 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun scrubEnd() {
         player.setSeekParameters(SeekParameters.EXACT)
         seekToDisplay(_state.value.playheadUs)
+        syncAux(force = true)
     }
 
     private fun seekToDisplay(displayUs: Long) {
         val (clipIdx, src) = _state.value.timeline.displayToSource(displayUs) ?: return
-        // Find the segment containing src, or the next one if src falls inside a cut.
         val i = segments.indexOfFirst { it.clipIndex == clipIdx && src < it.range.endUs }
             .takeIf { it >= 0 } ?: segments.indexOfFirst { it.clipIndex > clipIdx }.takeIf { it >= 0 } ?: return
         val seg = segments[i]
         val pos = (src - seg.range.startUs).coerceAtLeast(0) / 1000
         player.seekTo(i, pos)
         applySegmentParams()
+    }
+
+    // ---------------------------------------------------------------- aux tracks (preview)
+
+    /** Player for a picture-in-picture overlay; the UI attaches it to a TextureView. */
+    fun pipPlayer(id: Long): ExoPlayer = auxPlayers.getOrPut(id) { ExoPlayer.Builder(ctx).build() }
+
+    private data class AuxSpec(val id: Long, val uri: String, val startOut: Long, val trimStart: Long, val dur: Long, val volume: Float)
+
+    private val auxUris = HashMap<Long, String>()
+
+    /** Keeps music and overlay players in step with the main player. */
+    private fun syncAux(force: Boolean) {
+        val t = _state.value.timeline
+        val specs = t.audio.map { AuxSpec(it.id, it.uri, t.displayToOutput(it.startUs), it.trimStartUs, it.durationUs, if (it.muted) 0f else it.volume) } +
+            t.overlays.map { AuxSpec(it.id, it.uri, t.displayToOutput(it.startUs), it.trimStartUs, it.durationUs, if (it.muted) 0f else it.volume) }
+        val ids = specs.map { it.id }.toSet()
+        (auxPlayers.keys - ids).forEach { id -> auxPlayers.remove(id)?.release(); auxUris.remove(id) }
+        if (specs.isEmpty()) return
+        val outNow = t.displayToOutput(_state.value.playheadUs)
+        val playing = player.isPlaying
+        for (s in specs) {
+            val p = auxPlayers.getOrPut(s.id) { ExoPlayer.Builder(ctx).build() }
+            if (auxUris[s.id] != s.uri) {
+                p.setMediaItem(MediaItem.fromUri(s.uri))
+                p.prepare()
+                auxUris[s.id] = s.uri
+            }
+            p.volume = s.volume.coerceIn(0f, 1f)
+            val local = outNow - s.startOut
+            if (local < 0 || local >= s.dur) {
+                if (p.isPlaying) p.pause()
+                continue
+            }
+            val target = (s.trimStart + local) / 1000
+            if (force || kotlin.math.abs(p.currentPosition - target) > 180) p.seekTo(target)
+            if (playing && !p.isPlaying) p.play() else if (!playing && p.isPlaying) p.pause()
+        }
     }
 
     // ---------------------------------------------------------------- misc
@@ -441,6 +820,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         player.release()
+        auxPlayers.values.forEach { it.release() }
         super.onCleared()
     }
 }

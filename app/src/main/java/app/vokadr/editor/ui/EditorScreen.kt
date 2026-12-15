@@ -230,10 +230,15 @@ private fun Preview(s: EditorState, vm: EditorViewModel) {
     }
     val editingText = s.tool == Tool.TEXT && s.selectedText != null
     val vmNow by rememberUpdatedState(vm)
+    val previewView = remember { arrayOfNulls<PlayerView>(1) }
     BoxWithConstraints(
         Modifier.padding(vertical = 8.dp).fillMaxHeight().aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(10.dp)).background(Vk.Panel)
-            .onSizeChanged { vmNow.previewResized() }
+            .onSizeChanged {
+                vmNow.previewResized {
+                    previewView[0]?.let { pv -> pv.player = null; pv.player = vmNow.player }
+                }
+            }
     ) {
         val wPx = constraints.maxWidth.toFloat()
         val hPx = constraints.maxHeight.toFloat()
@@ -241,6 +246,7 @@ private fun Preview(s: EditorState, vm: EditorViewModel) {
             factory = { ctx ->
                 (android.view.LayoutInflater.from(ctx).inflate(R.layout.preview_player, null) as PlayerView).apply {
                     player = vm.player
+                    previewView[0] = this
                 }
             },
             modifier = Modifier.fillMaxSize().graphicsLayer {

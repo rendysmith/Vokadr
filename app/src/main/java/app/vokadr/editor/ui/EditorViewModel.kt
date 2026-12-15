@@ -155,8 +155,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         })
         viewModelScope.launch {
             var tick = 0
+            var stuckTicks = 0
+            var stuckPos = -1L
             while (isActive) {
                 delay(33)
+                // Watchdog: the effects pipeline can stall in BUFFERING after quick seeks. If play was
+                // requested and nothing moves for ~1.5 s, seek to the same spot to restart it.
+                if (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+                    val pos = player.currentPosition
+                    if (pos == stuckPos) stuckTicks++ else { stuckTicks = 0; stuckPos = pos }
+                    if (stuckTicks >= 45) {
+                        android.util.Log.w("Vokadr", "Preview stalled while buffering at $pos ms; re-seeking")
+                        stuckTicks = 0
+                        player.seekTo(player.currentMediaItemIndex, pos)
+                    }
+                } else { stuckTicks = 0; stuckPos = -1L }
                 if (player.isPlaying) {
                     applyCurveSpeed()
                     _state.update { it.copy(playheadUs = currentDisplayUs()) }
@@ -756,10 +769,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * The preview changed size. While paused the old frame keeps its old pixel size, so draw it again
      * once the video output has picked up the new size.
      */
-    fun previewResized() {
+    fun previewResized(reattachSurface: () -> Unit) {
         resizeJob?.cancel()
         resizeJob = viewModelScope.launch {
             delay(250)
+            // The GL output keeps the old buffer size of the TextureView (picture shrinks into a
+            // corner); attaching the view again makes a surface of the new size.
+            reattachSurface()
             redrawFrame()
         }
     }

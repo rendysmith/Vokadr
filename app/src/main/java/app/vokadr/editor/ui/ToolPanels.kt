@@ -102,7 +102,7 @@ fun ToolPanel(tool: Tool, s: EditorState, vm: EditorViewModel) {
     val clipTool = tool in setOf(Tool.SPEED, Tool.VOLUME, Tool.VOICE, Tool.FILTERS, Tool.ADJUST, Tool.BEAUTY)
     Column(
         Modifier.fillMaxWidth().background(Vk.Panel, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .heightIn(max = 360.dp).padding(horizontal = 16.dp, vertical = 6.dp)
+            .heightIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(title), color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 16.sp)

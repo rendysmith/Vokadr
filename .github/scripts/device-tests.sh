@@ -4,6 +4,9 @@ set -u
 OUT=device-out
 mkdir -p "$OUT"
 adb wait-for-device
+# Emulator noise: never let system "isn't responding" dialogs cover the screenshots.
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell input keyevent KEYCODE_HOME || true
 adb install -r -t apks/debug/*.apk
 adb install -r -t apks/androidTest/debug/*.apk
 adb shell rm -rf /data/local/tmp/vokadr-screens

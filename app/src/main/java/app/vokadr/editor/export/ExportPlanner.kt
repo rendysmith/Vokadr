@@ -176,7 +176,7 @@ object ExportPlanner {
     }
 
     private fun mixer(outChannels: Int) = ChannelMixingAudioProcessor().apply {
-        for (inCh in 1..2) putChannelMixingMatrix(ChannelMixingMatrix.create(inCh, outChannels))
+        for (inCh in 1..2) putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(inCh, outChannels))
     }
 
     fun videoEffects(context: Context, seg: Segment, o: ExportOptions, overlay: OverlayPlan?): List<Effect> {

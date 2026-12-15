@@ -122,18 +122,20 @@ class EditorScenariosTest {
         main { if (vm.player.isPlaying) vm.togglePlay() }
         seek(fromUs)
         val start = main { vm.state.value.playheadUs }
+        val t0 = SystemClock.uptimeMillis()
         main { vm.togglePlay() }
         sleep(playMs / 2)
         shot("${label}_a")
         sleep(playMs / 2)
         shot("${label}_b")
         val now = main { vm.state.value.playheadUs }
+        val elapsedMs = SystemClock.uptimeMillis() - t0
         val playing = main { vm.player.isPlaying }
         val err = main { vm.player.playerError }
         val st = main { vm.player.playbackState }
         val rendered = main { vm.player.videoDecoderCounters?.renderedOutputBufferCount ?: -1 }
         main { if (vm.player.isPlaying) vm.togglePlay() }
-        Log.i(TAG, "$label: playhead $start -> $now, playing=$playing, state=$st, rendered=$rendered, err=$err")
+        Log.i(TAG, "$label: playhead $start -> $now in $elapsedMs ms, playing=$playing, state=$st, rendered=$rendered, err=$err")
         assertNull("$label: preview player error: $err", err)
         assertNull("$label: error shown to the user", errorMessage())
         assertTrue(
@@ -141,9 +143,53 @@ class EditorScenariosTest {
             now - start >= minAdvanceUs,
         )
         // The timeline plays in real time: jumping far ahead means pieces were skipped.
-        val maxAdvanceUs = playMs * 1000 * 135 / 100 + 600_000
-        assertTrue("$label: playback skipped ahead — playhead $start -> $now us in $playMs ms", now - start <= maxAdvanceUs)
+        val maxAdvanceUs = elapsedMs * 1000 * 125 / 100 + 500_000
+        assertTrue("$label: playback skipped ahead — playhead $start -> $now us in $elapsedMs ms", now - start <= maxAdvanceUs)
     }
+
+
+    // ------------------------------------------------------------------ pixel checks
+
+    /** Screen rectangle of the preview video view. */
+    private fun previewRect(): android.graphics.Rect {
+        var r: android.graphics.Rect? = null
+        scenario.onActivity { a ->
+            fun find(v: android.view.View): android.view.View? {
+                if (v is androidx.media3.ui.PlayerView) return v
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+                return null
+            }
+            val v = find(a.window.decorView) ?: return@onActivity
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            r = android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+        }
+        return r ?: error("preview view not found")
+    }
+
+    private fun screen(): android.graphics.Bitmap = instr.uiAutomation.takeScreenshot()
+
+    /** Mean colourfulness (max-min channel) over the middle of the preview, 0..255. */
+    private fun previewSaturation(): Double {
+        val bmp = screen(); val r = previewRect()
+        var sum = 0.0; var n = 0
+        for (yi in 1..9) for (xi in 1..9) {
+            val x = r.left + r.width() * xi / 10; val y = r.top + r.height() * yi / 10
+            if (x !in 0 until bmp.width || y !in 0 until bmp.height) continue
+            val c = bmp.getPixel(x, y)
+            val rr = (c shr 16) and 255; val gg = (c shr 8) and 255; val bb = c and 255
+            sum += maxOf(rr, gg, bb) - minOf(rr, gg, bb); n++
+        }
+        return if (n == 0) 0.0 else sum / n
+    }
+
+    /** Colour at a relative point inside the preview. */
+    private fun previewPixel(fx: Float, fy: Float): Int {
+        val bmp = screen(); val r = previewRect()
+        return bmp.getPixel((r.left + r.width() * fx).toInt().coerceIn(0, bmp.width - 1), (r.top + r.height() * fy).toInt().coerceIn(0, bmp.height - 1))
+    }
+
+    private fun rgb(c: Int) = Triple((c shr 16) and 255, (c shr 8) and 255, c and 255)
 
     // ------------------------------------------------------------------ scenarios
 
@@ -428,6 +474,52 @@ class EditorScenariosTest {
         shot("s13_captions_done")
         assertTrue("s13: captions failed: $msg", msg.startsWith("words:"))
         assertPlays("s13_play_after_captions")
+    }
+
+    /** A filter must change the picture in the preview, paused and while playing. */
+    @Test
+    fun s14_filterIsVisibleInPreview() {
+        importClip("a.mp4")
+        main { vm.select(null) }
+        seek(1_000_000)
+        sleep(1_500)
+        val before = previewSaturation()
+        main { vm.setLook { it.copy(filter = "mono", intensity = 1f) } }
+        settle(); sleep(1_500)
+        shot("s14_mono_paused")
+        val pausedMono = previewSaturation()
+        Log.i(TAG, "s14: saturation before=$before mono(paused)=$pausedMono")
+        assertTrue("s14: B&W filter not visible while paused (colour $before -> $pausedMono)", pausedMono < before * 0.35)
+        main { vm.setLook { it.copy(filter = null) } }
+        settle(); sleep(1_000)
+        main { vm.togglePlay() }
+        sleep(800)
+        main { vm.setLook { it.copy(filter = "mono", intensity = 1f) } }
+        sleep(1_500)
+        shot("s14_mono_playing")
+        val playingMono = previewSaturation()
+        main { if (vm.player.isPlaying) vm.togglePlay() }
+        Log.i(TAG, "s14: mono(playing)=$playingMono")
+        assertTrue("s14: B&W filter not visible while playing (colour $before -> $playingMono)", playingMono < before * 0.35)
+    }
+
+    /** The whole frame stays visible (not cropped) when a tool panel makes the preview smaller. */
+    @Test
+    fun s15_previewNotCroppedWithPanelOpen() {
+        importClip("a.mp4")
+        seek(1_000_000)
+        for (t in listOf<Tool?>(null, Tool.CAPTIONS, Tool.TEXT, Tool.FILTERS)) {
+            if (t == Tool.TEXT) { main { vm.select(null); vm.addText("Crop test") }; settle() }
+            main { vm.openTool(t) }
+            sleep(1_500)
+            shot("s15_panel_${t ?: "none"}")
+            // testsrc2 colour bars: red on the far left, cyan on the far right.
+            val (lr, lg, lb) = rgb(previewPixel(0.04f, 0.35f))
+            val (rr, rg, rb) = rgb(previewPixel(0.96f, 0.35f))
+            Log.i(TAG, "s15 $t: left=($lr,$lg,$lb) right=($rr,$rg,$rb) rect=${previewRect()}")
+            assertTrue("s15 $t: left edge is not the red bar ($lr,$lg,$lb) — preview cropped?", lr > 150 && lg < 110 && lb < 110)
+            assertTrue("s15 $t: right edge is not the cyan bar ($rr,$rg,$rb) — preview cropped?", rr < 110 && rg > 150 && rb > 150)
+        }
     }
 
     private companion object {

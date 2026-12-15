@@ -130,13 +130,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var autosaveJob: Job? = null
     private var rebuildJob: Job? = null
     private var appliedLook: Pair<Look, FaceBox?>? = null
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Read by the preview shaders on the GL thread for every frame. */
+    @Volatile private var liveLook: Pair<Look, FaceBox?> = Look() to null
     /** Every message shown to the user, in order (the UI consumes [EditorState.message] at once). */
     val messageLog: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     init {
         // Effects pipeline: must be set before the first prepare, or the renderer never creates it.
-        player.setVideoEffects(emptyList())
+        player.setVideoEffects(LookEffects.live { liveLook })
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Never stay silently stuck: report the cause and rebuild the playlist.
@@ -150,10 +151,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 syncAux(force = true)
             }
 
-            // Not inside the callback: applying a different look restarts the player.
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mainHandler.post { applySegmentParams() }
-            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applySegmentParams()
         })
         viewModelScope.launch {
             var tick = 0
@@ -742,22 +740,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Changing effects on a prepared player is unreliable in Media3 (tests: frozen when paused, no
-     * visible change while playing). So effects are always set the documented way: stop, set,
-     * prepare again, seek back, and resume if it was playing.
+     * The preview shaders read [liveLook] every frame, so a new look needs no player restart.
+     * While paused the current frame is drawn again to show it.
      */
     private fun applyLook(look: Pair<Look, FaceBox?>) {
         if (look == appliedLook) return
         appliedLook = look
-        val effects: List<Effect> = LookEffects.forLook(look.first, look.second)
-        val wasPlaying = player.playWhenReady
-        val index = player.currentMediaItemIndex
-        val pos = player.currentPosition
-        player.stop()
-        runCatching { player.setVideoEffects(effects) }
-        player.prepare()
-        if (index < player.mediaItemCount) player.seekTo(index, pos)
-        if (wasPlaying) player.play()
+        liveLook = look
+        redrawFrame()
     }
 
     /** The preview changed size: while paused the surface would stay black until the next frame. */

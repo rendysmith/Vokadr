@@ -30,6 +30,46 @@ object LookEffects {
 
     private val DEFAULT_FACE = FaceBox(0.5f, 0.4f, 0.42f, 0.3f)
 
+    /**
+     * Preview effects that read the look on every frame. The player gets these once; switching
+     * filters or clips only changes what [current] returns — no player restart (Media3 does not
+     * reliably apply effect changes on a prepared player).
+     */
+    fun live(current: () -> Pair<Look, FaceBox?>): List<Effect> {
+        var cachedLook: Look? = null
+        var cachedGrade = Filters.resolve(Look())
+        fun grade(): app.vokadr.core.GradeParams {
+            val l = current().first
+            if (l != cachedLook) { cachedLook = l; cachedGrade = Filters.resolve(l) }
+            return cachedGrade
+        }
+        val beauty = ShaderEffect(BEAUTY_FS) { p ->
+            val (look, f) = current()
+            val face = f ?: DEFAULT_FACE
+            p.setFloatUniform("uSmooth", (look.smooth + look.younger * 0.5f).coerceIn(0f, 1f))
+            p.setFloatUniform("uGlow", look.glow)
+            p.setFloatUniform("uLift", look.lift)
+            p.setFloatUniform("uYounger", look.younger)
+            p.setFloatUniform("uBright", look.bright)
+            p.setFloatsUniform("uFace", floatArrayOf(face.cx, 1f - face.cy, face.w, face.h))
+        }
+        val gradeEffect = ShaderEffect(GRADE_FS) { p ->
+            val g = grade()
+            p.setFloatUniform("uBrightness", g.brightness)
+            p.setFloatUniform("uContrast", g.contrast)
+            p.setFloatUniform("uSaturation", g.saturation)
+            p.setFloatUniform("uTemp", g.temperature)
+            p.setFloatUniform("uTint", g.tint)
+            p.setFloatUniform("uFade", g.fade)
+            p.setFloatUniform("uVignette", g.vignette)
+            p.setFloatUniform("uSharpen", g.sharpen)
+            p.setFloatUniform("uMono", g.mono)
+            p.setFloatsUniform("uShadowTint", g.shadowTint)
+            p.setFloatsUniform("uHighTint", g.highlightTint)
+        }
+        return listOf(beauty, gradeEffect)
+    }
+
     private fun grade(look: Look): Effect {
         val g = Filters.resolve(look)
         return ShaderEffect(GRADE_FS) { p ->
@@ -143,6 +183,10 @@ vec2 liftWarp(vec2 uv) {
 }
 
 void main() {
+  if (uSmooth + uGlow + uLift + uYounger + uBright <= 0.0) {
+    gl_FragColor = texture2D(uTexSampler, vUv);
+    return;
+  }
   vec2 uv = liftWarp(vUv);
   vec4 src = texture2D(uTexSampler, uv);
   vec3 c = src.rgb;

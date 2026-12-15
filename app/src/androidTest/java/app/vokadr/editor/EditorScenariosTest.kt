@@ -146,6 +146,8 @@ class EditorScenariosTest {
             "$label: play does not work — playhead $start -> $now us, isPlaying=$playing, state=$st, rendered=$rendered",
             now - start >= minAdvanceUs,
         )
+        // Playback must not stop by itself before the end (e.g. at a cut between differently filtered pieces).
+        assertTrue("$label: playback stopped by itself at $now us (state=$st)", playing || st == 4 /* ENDED */)
         // The timeline plays in real time: jumping far ahead means pieces were skipped.
         val maxAdvanceUs = elapsedMs * 1000 * maxRate / 100 + 500_000
         assertTrue("$label: playback skipped ahead — playhead $start -> $now us in $elapsedMs ms", now - start <= maxAdvanceUs)

@@ -239,9 +239,7 @@ private fun Preview(s: EditorState, vm: EditorViewModel) {
         val hPx = constraints.maxHeight.toFloat()
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                (android.view.LayoutInflater.from(ctx).inflate(R.layout.preview_player, null) as PlayerView).apply {
                     player = vm.player
                 }
             },

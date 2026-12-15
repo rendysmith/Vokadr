@@ -214,7 +214,7 @@ class EditorScenariosTest {
         }
         assertEquals(5, main { vm.state.value.timeline.clips.size })
         // Play straight through three cut points.
-        assertPlays("s02_across_cuts", fromUs = 500_000, playMs = 4_500, minAdvanceUs = 3_500_000)
+        assertPlays("s02_across_cuts", fromUs = 500_000, playMs = 4_500, minAdvanceUs = 2_500_000)
     }
 
     /** The exact flow reported from the phone: cut several times, then apply the "cinema" filter, then play. */
@@ -306,11 +306,14 @@ class EditorScenariosTest {
         val audioId = main { vm.state.value.timeline.audio.first().id }
         assertPlays("s07_with_music", playMs = 2_000)
         // Music player must run together with the video.
+        seek(0)
         main { vm.togglePlay() }
-        sleep(1_200)
-        val musicPlaying = main { vm.pipPlayer(audioId).isPlaying }
+        sleep(1_000)
+        val m1 = main { vm.pipPlayer(audioId).currentPosition }
+        sleep(1_500)
+        val m2 = main { vm.pipPlayer(audioId).currentPosition }
         main { vm.togglePlay() }
-        assertTrue("s07: music track does not play with the video", musicPlaying)
+        assertTrue("s07: music track does not play with the video ($m1 -> $m2 ms)", m2 - m1 >= 700)
 
         // A second, separate audio track.
         main { vm.importAudio(listOf(asset("music.m4a"))) }

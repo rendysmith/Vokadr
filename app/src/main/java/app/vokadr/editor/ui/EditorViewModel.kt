@@ -130,6 +130,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var autosaveJob: Job? = null
     private var rebuildJob: Job? = null
     private var appliedLook: Pair<Look, FaceBox?>? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     /** Every message shown to the user, in order (the UI consumes [EditorState.message] at once). */
     val messageLog: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
@@ -149,7 +150,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 syncAux(force = true)
             }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applySegmentParams()
+            // Not inside the callback: applying a different look restarts the player.
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mainHandler.post { applySegmentParams() }
+            }
         })
         viewModelScope.launch {
             var tick = 0

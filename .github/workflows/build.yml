@@ -40,8 +40,8 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon -q :core:test :app:testDebugUnitTest 2>&1 | tee -a build.log
 
-      - name: Build debug APK
-        run: ./gradlew --no-daemon --continue assembleDebug 2>&1 | tee -a build.log
+      - name: Build debug APK and device-test APK
+        run: ./gradlew --no-daemon --continue assembleDebug assembleDebugAndroidTest 2>&1 | tee -a build.log
 
       - name: Report build errors as annotations
         if: failure()
@@ -53,21 +53,10 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: Vokadr-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error
-
-      - name: Publish APK to the "latest" release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/debug/*.apk Vokadr.apk
-          gh release delete latest --cleanup-tag -y || true
-          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          gh release create latest Vokadr.apk \
-            --target "$GITHUB_SHA" \
-            --title "Vokadr ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Automatic build of commit ${GITHUB_SHA::7}. Download **Vokadr.apk** and install it on your Android phone."
 
       - uses: actions/upload-artifact@v5
         if: failure()
@@ -75,10 +64,73 @@ jobs:
           name: test-reports
           path: "**/build/reports/tests/"
 
+  device:
+    # Runs the real app on an Android emulator: every editing scenario must still play and export.
+    # The APK is published for download only when all scenarios pass.
+    name: Device scenarios (emulator)
+    runs-on: ubuntu-latest
+    needs: debug
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: Vokadr-debug-apk
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run scenarios on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6000M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -no-snapshot
+          script: bash .github/scripts/device-tests.sh
+
+      - name: Publish test report, screenshots and logs (release "ci-test")
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd device-out
+          (cd screens 2>/dev/null && zip -q -r ../screens.zip .) || true
+          gzip -kf logcat.txt || true
+          gh release delete ci-test --cleanup-tag -y || true
+          gh release create ci-test --prerelease --target "$GITHUB_SHA" \
+            --title "Device test, build ${GITHUB_RUN_NUMBER}" --notes-file summary.md \
+            $(ls instrument.txt vokadr-log.txt logcat.txt.gz screens.zip 2>/dev/null)
+
+      - name: Fail if any scenario failed
+        run: grep -q "^OK (" device-out/instrument.txt
+
+      - name: Publish APK to the "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apks/debug/*.apk Vokadr.apk
+          gh release delete latest --cleanup-tag -y || true
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          gh release create latest Vokadr.apk \
+            --target "$GITHUB_SHA" \
+            --title "Vokadr ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Build of commit ${GITHUB_SHA::7}. All device scenarios passed on an Android emulator. Download **Vokadr.apk** and install it on your Android phone."
+
   release:
     name: Signed release APK
     runs-on: ubuntu-latest
-    needs: debug
+    needs: device
     timeout-minutes: 45
     env:
       HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}

@@ -750,8 +750,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         redrawFrame()
     }
 
-    /** The preview changed size: while paused the surface would stay black until the next frame. */
-    fun redrawFrame() {
+    private var resizeJob: Job? = null
+
+    /**
+     * The preview changed size. While paused the old frame keeps its old pixel size, so draw it again
+     * once the video output has picked up the new size.
+     */
+    fun previewResized() {
+        resizeJob?.cancel()
+        resizeJob = viewModelScope.launch {
+            delay(250)
+            redrawFrame()
+        }
+    }
+
+    private fun redrawFrame() {
         if (player.isPlaying || player.mediaItemCount == 0) return
         player.seekTo(player.currentMediaItemIndex, player.currentPosition)
     }

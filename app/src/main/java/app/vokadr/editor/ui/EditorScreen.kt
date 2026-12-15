@@ -233,7 +233,7 @@ private fun Preview(s: EditorState, vm: EditorViewModel) {
     BoxWithConstraints(
         Modifier.padding(vertical = 8.dp).fillMaxHeight().aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(10.dp)).background(Vk.Panel)
-            .onSizeChanged { vmNow.redrawFrame() }
+            .onSizeChanged { vmNow.previewResized() }
     ) {
         val wPx = constraints.maxWidth.toFloat()
         val hPx = constraints.maxHeight.toFloat()

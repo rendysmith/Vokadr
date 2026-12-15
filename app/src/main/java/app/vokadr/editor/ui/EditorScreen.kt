@@ -13,6 +13,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -302,7 +304,7 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.menu), tint = Vk.Sand) }
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.menu), tint = Vk.Sand) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.menu_new)) }, onClick = { menu = false; onNew() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.menu_open)) }, onClick = { menu = false; onOpen() })
@@ -312,20 +314,19 @@ private fun TopBar(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("V", color = Vk.Coral, fontWeight = FontWeight.Black, fontSize = 18.sp)
-                Text("okadr", color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), color = Vk.Muted, fontSize = 10.sp)
+                Text("V", color = Vk.Coral, fontWeight = FontWeight.Black, fontSize = 18.sp, maxLines = 1, softWrap = false)
+                Text("okadr", color = Vk.Sand, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, softWrap = false)
             }
             Text(
-                (s.projectName.ifBlank { stringResource(R.string.untitled) }) + if (s.dirty) " •" else "",
-                color = Vk.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                stringResource(R.string.version, BuildConfig.VERSION_NAME) + " · " +
+                    (s.projectName.ifBlank { stringResource(R.string.untitled) }) + if (s.dirty) " •" else "",
+                color = Vk.Muted, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onUndo, enabled = s.canUndo) {
+        IconButton(onClick = onUndo, enabled = s.canUndo, modifier = Modifier.size(38.dp)) {
             Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.undo), tint = if (s.canUndo) Vk.Sand else Vk.Line)
         }
-        IconButton(onClick = onRedo, enabled = s.canRedo) {
+        IconButton(onClick = onRedo, enabled = s.canRedo, modifier = Modifier.size(38.dp)) {
             Icon(Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.redo), tint = if (s.canRedo) Vk.Sand else Vk.Line)
         }
         val res = s.options.resolution
@@ -336,13 +337,14 @@ private fun TopBar(
                 .clickable { onResolution(if (res == ExportResolution.P1080) ExportResolution.P720 else ExportResolution.P1080) }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Button(
             onClick = onExport,
             enabled = s.timeline.clips.isNotEmpty(),
             shape = RoundedCornerShape(50),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Vk.Coral, contentColor = Vk.Ink),
-        ) { Text(stringResource(R.string.export), fontWeight = FontWeight.Bold) }
+        ) { Text(stringResource(R.string.export), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -431,6 +433,10 @@ private fun ToolGrid(
             ToolItem(R.string.tool_track, Icons.AutoMirrored.Rounded.VolumeUp) { onTool(Tool.TRACK) },
         )
         is Sel.ClipSel -> listOf(
+            ToolItem(R.string.tool_audio, Icons.Rounded.MusicNote, onAudio),
+            ToolItem(R.string.tool_text, Icons.Rounded.TextFields, onText),
+            ToolItem(R.string.tool_overlay, Icons.Rounded.PictureInPicture, onOverlay),
+            ToolItem(R.string.tool_captions, Icons.Rounded.ClosedCaption) { onTool(Tool.CAPTIONS) },
             ToolItem(R.string.tool_split, Icons.Rounded.CallSplit, onSplit),
             ToolItem(R.string.tool_speed, Icons.Rounded.Speed) { onTool(Tool.SPEED) },
             ToolItem(R.string.tool_volume, Icons.Rounded.GraphicEq) { onTool(Tool.VOLUME) },
@@ -449,13 +455,16 @@ private fun ToolGrid(
         is Sel.OverlaySel -> listOf(ToolItem(R.string.tool_edit, Icons.Rounded.Edit) { onTool(Tool.OVERLAY) }, copy, drop, back)
         is Sel.TextSel -> listOf(ToolItem(R.string.tool_edit, Icons.Rounded.Edit) { onTool(Tool.TEXT) }, copy, drop, back)
     }
-    Column(Modifier.fillMaxWidth().background(Vk.Panel).padding(vertical = 6.dp)) {
-        val perRow = 5
-        items.chunked(perRow).forEach { rowItems ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                rowItems.forEach { t ->
+    // Two rows, scrolling sideways when there are more tools than fit.
+    Row(
+        Modifier.fillMaxWidth().background(Vk.Panel).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        items.chunked(2).forEach { col ->
+            Column(Modifier.width(76.dp)) {
+                col.forEach { t ->
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(onClick = t.action)
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = t.action)
                             .padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -467,7 +476,6 @@ private fun ToolGrid(
                         Text(stringResource(t.label), color = Vk.Sand, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }
-                repeat(perRow - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

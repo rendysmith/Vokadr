@@ -129,10 +129,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var autosaveJob: Job? = null
     private var rebuildJob: Job? = null
     private var appliedLook: Pair<Look, FaceBox?>? = null
+    /** The GL effects pipeline is only switched on once a clip actually has a look: it is heavier and riskier. */
+    private var effectsOn = false
 
     init {
-        player.setVideoEffects(emptyList()) // enable the effects pipeline before the first prepare
         player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // Never stay silently stuck: report the cause and rebuild the playlist.
+                android.util.Log.e("Vokadr", "Preview player error", error)
+                toast("error:" + (error.errorCodeName))
+                viewModelScope.launch { delay(200); rebuildPlaylist() }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(playing = isPlaying) }
                 syncAux(force = true)
@@ -706,6 +714,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 .build()
         }
         val wasPlaying = player.isPlaying
+        if (!effectsOn && t.clips.any { it.look.hasGrade || it.look.hasBeauty }) {
+            player.stop()
+            player.setVideoEffects(emptyList()) // enables the pipeline; must happen before prepare
+            effectsOn = true
+        }
         player.setMediaItems(items, false)
         player.prepare()
         seekToDisplay(_state.value.playheadUs)
@@ -724,7 +737,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             player.playbackParameters = PlaybackParameters(seg.speed)
         }
         val look = clip.look to clip.face
-        if (look != appliedLook) {
+        if (effectsOn && look != appliedLook) {
             appliedLook = look
             val effects: List<Effect> = LookEffects.forLook(clip.look, clip.face)
             runCatching { player.setVideoEffects(effects) }

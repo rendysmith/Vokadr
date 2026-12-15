@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -232,6 +233,7 @@ private fun Preview(s: EditorState, vm: EditorViewModel) {
     BoxWithConstraints(
         Modifier.padding(vertical = 8.dp).fillMaxHeight().aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(10.dp)).background(Vk.Panel)
+            .onSizeChanged { vmNow.redrawFrame() }
     ) {
         val wPx = constraints.maxWidth.toFloat()
         val hPx = constraints.maxHeight.toFloat()

@@ -738,23 +738,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Media3 only renders reliably when effects change during playback. While paused (or before the
-     * first frame) the effects are set the documented way: stop, set, prepare again, seek back.
+     * Changing effects on a prepared player is unreliable in Media3 (tests: frozen when paused, no
+     * visible change while playing). So effects are always set the documented way: stop, set,
+     * prepare again, seek back, and resume if it was playing.
      */
     private fun applyLook(look: Pair<Look, FaceBox?>) {
         if (look == appliedLook) return
         appliedLook = look
         val effects: List<Effect> = LookEffects.forLook(look.first, look.second)
-        if (player.isPlaying) {
-            runCatching { player.setVideoEffects(effects) }
-            return
-        }
+        val wasPlaying = player.playWhenReady
         val index = player.currentMediaItemIndex
         val pos = player.currentPosition
         player.stop()
         runCatching { player.setVideoEffects(effects) }
         player.prepare()
         if (index < player.mediaItemCount) player.seekTo(index, pos)
+        if (wasPlaying) player.play()
+    }
+
+    /** The preview changed size: while paused the surface would stay black until the next frame. */
+    fun redrawFrame() {
+        if (player.isPlaying || player.mediaItemCount == 0) return
+        player.seekTo(player.currentMediaItemIndex, player.currentPosition)
     }
 
     /**

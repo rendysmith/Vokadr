@@ -118,7 +118,11 @@ class EditorScenariosTest {
      * Presses play from [fromUs] and checks that the playhead really advances, the player reports no
      * error and the picture changes. This is exactly what the user does after each edit.
      */
-    private fun assertPlays(label: String, fromUs: Long = 0, playMs: Long = 2_200, minAdvanceUs: Long = 900_000) {
+    private fun assertPlays(
+        label: String, fromUs: Long = 0, playMs: Long = 2_200, minAdvanceUs: Long = 900_000,
+        /** Allowed playhead speed vs. real time. Speed curves are approximate in preview (exact in export). */
+        maxRate: Int = 125,
+    ) {
         main { if (vm.player.isPlaying) vm.togglePlay() }
         seek(fromUs)
         val start = main { vm.state.value.playheadUs }
@@ -143,7 +147,7 @@ class EditorScenariosTest {
             now - start >= minAdvanceUs,
         )
         // The timeline plays in real time: jumping far ahead means pieces were skipped.
-        val maxAdvanceUs = elapsedMs * 1000 * 125 / 100 + 500_000
+        val maxAdvanceUs = elapsedMs * 1000 * maxRate / 100 + 500_000
         assertTrue("$label: playback skipped ahead — playhead $start -> $now us in $elapsedMs ms", now - start <= maxAdvanceUs)
     }
 
@@ -279,7 +283,7 @@ class EditorScenariosTest {
         for (c in SpeedCurve.PRESETS) {
             main { vm.setCurve(c) }
             settle()
-            assertPlays("s06_curve_${c.preset}", playMs = 2_000, minAdvanceUs = 500_000)
+            assertPlays("s06_curve_${c.preset}", playMs = 2_000, minAdvanceUs = 500_000, maxRate = 200)
         }
         main { vm.setCurve(SpeedCurve.custom()) }
         settle()

@@ -129,10 +129,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var autosaveJob: Job? = null
     private var rebuildJob: Job? = null
     private var appliedLook: Pair<Look, FaceBox?>? = null
-    /** The GL effects pipeline is only switched on once a clip actually has a look: it is heavier and riskier. */
-    private var effectsOn = false
+    /** Every message shown to the user, in order (the UI consumes [EditorState.message] at once). */
+    val messageLog: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     init {
+        // Effects pipeline: must be set before the first prepare, or the renderer never creates it.
+        player.setVideoEffects(emptyList())
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Never stay silently stuck: report the cause and rebuild the playlist.
@@ -714,11 +716,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 .build()
         }
         val wasPlaying = player.isPlaying
-        if (!effectsOn && t.clips.any { it.look.hasGrade || it.look.hasBeauty }) {
-            player.stop()
-            player.setVideoEffects(emptyList()) // enables the pipeline; must happen before prepare
-            effectsOn = true
-        }
         player.setMediaItems(items, false)
         player.prepare()
         seekToDisplay(_state.value.playheadUs)
@@ -737,7 +734,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             player.playbackParameters = PlaybackParameters(seg.speed)
         }
         val look = clip.look to clip.face
-        if (effectsOn && look != appliedLook) {
+        if (look != appliedLook) {
             appliedLook = look
             val effects: List<Effect> = LookEffects.forLook(clip.look, clip.face)
             runCatching { player.setVideoEffects(effects) }
@@ -827,7 +824,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- misc
 
-    private fun toast(code: String) = _state.update { it.copy(message = code) }
+    private fun toast(code: String) {
+        messageLog += code
+        _state.update { it.copy(message = code) }
+    }
     fun messageShown() = _state.update { it.copy(message = null) }
     fun toastStorageDenied() = toast("storage")
 

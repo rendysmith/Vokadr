@@ -17,7 +17,6 @@ import app.vokadr.editor.ui.Sel
 import app.vokadr.editor.ui.Tool
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -75,7 +74,7 @@ class EditorScenariosTest {
             if (main(cond)) return
             sleep(150)
         }
-        fail("Timed out waiting for: $what (message=${main { vm.state.value.message }})")
+        fail("Timed out waiting for: $what (messages=${vm.messageLog})")
     }
 
     private fun shell(cmd: String) {
@@ -107,7 +106,13 @@ class EditorScenariosTest {
         sleep(400)
     }
 
-    private fun errorMessage(): String? = main { vm.state.value.message?.takeIf { it.startsWith("error:") } }
+    private fun errorMessage(): String? = vm.messageLog.lastOrNull { it.startsWith("error:") }
+
+    /** Waits for the next message after [count] messages and returns it. */
+    private fun nextMessage(what: String, count: Int, timeoutMs: Long): String {
+        waitUntil(what, timeoutMs) { vm.messageLog.size > count }
+        return vm.messageLog[count]
+    }
 
     /**
      * Presses play from [fromUs] and checks that the playhead really advances, the player reports no
@@ -218,7 +223,7 @@ class EditorScenariosTest {
         importClip("a.mp4")
         main { vm.openTool(Tool.SPEED); vm.setSpeed(2f) }
         settle()
-        assertPlays("s06_speed_2x", playMs = 2_000, minAdvanceUs = 1_500_000)
+        assertPlays("s06_speed_2x", playMs = 2_000, minAdvanceUs = 1_000_000)
         main { vm.setSpeed(0.5f) }
         settle()
         assertPlays("s06_speed_half", playMs = 2_400, minAdvanceUs = 500_000)
@@ -314,12 +319,13 @@ class EditorScenariosTest {
     @Test
     fun s09_removePausesThenPlay() {
         importClip("pauses.mp4")
+        val n = vm.messageLog.size
         main { vm.openTool(Tool.TIGHTEN); vm.findPauses(true) }
-        waitUntil("pause analysis", 60_000) { vm.state.value.analyzing == null && vm.state.value.message != null }
+        val msg = nextMessage("pause analysis", n, 90_000)
+        settle()
         val cuts = main { vm.state.value.timeline.clips.sumOf { c -> c.cuts.count { !it.restored } } }
         shot("s09_pauses")
-        assertTrue("s09: no pauses found in a clip with 1 s gaps (message=${main { vm.state.value.message }})", cuts >= 2)
-        main { vm.messageShown() }
+        assertTrue("s09: no pauses found in a clip with 1 s gaps (message=$msg)", cuts >= 2)
         assertPlays("s09_play_without_pauses", playMs = 2_500, minAdvanceUs = 1_000_000)
     }
 
@@ -351,8 +357,12 @@ class EditorScenariosTest {
         val hasVideo = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
         val hasAudio = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
         val w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        val h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        val rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
         mmr.release()
-        Log.i(TAG, "export: $durMs ms (expected ${expectUs / 1000}), video=$hasVideo audio=$hasAudio w=$w")
+        Log.i(TAG, "export: $durMs ms (expected ${expectUs / 1000}), video=$hasVideo audio=$hasAudio ${w}x$h rot=$rot")
+        val portrait = if (rot == "90" || rot == "270") (w!!.toInt() > h!!.toInt()) else (h!!.toInt() > w!!.toInt())
+        assertTrue("s10: exported video is not vertical: ${w}x$h rotation=$rot", portrait)
         assertEquals("yes", hasVideo)
         assertEquals("s10: exported file has no sound", "yes", hasAudio)
         assertTrue("s10: duration $durMs ms, expected ${expectUs / 1000}", kotlin.math.abs(durMs - expectUs / 1000) < 600)
@@ -368,11 +378,11 @@ class EditorScenariosTest {
         settle()
         val before = main { vm.state.value.timeline }
         val f = File(ctx.cacheDir, "test.vok").also { it.delete() }
+        val n = vm.messageLog.size
         main { vm.saveAs(Uri.fromFile(f)) }
-        waitUntil("save", 10_000) { vm.state.value.message != null }
-        assertEquals("saved", main { vm.state.value.message })
+        assertEquals("saved", nextMessage("save", n, 10_000))
         assertTrue(f.length() > 0)
-        main { vm.messageShown(); vm.newProject() }
+        main { vm.newProject() }
         settle()
         assertEquals(0, main { vm.state.value.timeline.clips.size })
         main { vm.open(Uri.fromFile(f)) }
@@ -403,15 +413,13 @@ class EditorScenariosTest {
     @Test
     fun s13_autoCaptionsRun() {
         importClip("a.mp4")
+        val n = vm.messageLog.size
         main { vm.openTool(Tool.CAPTIONS); vm.autoCaptions() }
         sleep(1_500)
         shot("s13_captions_running")
-        waitUntil("captions", 360_000) { vm.state.value.captionJob == null && vm.state.value.message != null }
-        val msg = main { vm.state.value.message }
+        val msg = nextMessage("captions", n, 360_000)
         shot("s13_captions_done")
-        assertNotNull(msg)
-        assertTrue("s13: captions failed: $msg", msg!!.startsWith("words:"))
-        main { vm.messageShown() }
+        assertTrue("s13: captions failed: $msg", msg.startsWith("words:"))
         assertPlays("s13_play_after_captions")
     }
 

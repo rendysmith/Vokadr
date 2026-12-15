@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
@@ -89,7 +90,10 @@ object ExportPlanner {
         val segments = timeline.segments()
         require(segments.isNotEmpty()) { "Nothing to export" }
         val overlay = OverlayPlan.of(timeline)
-        val main = EditedMediaItemSequence(segments.map { mainItem(context, it, timeline, options, overlay) })
+        // Audio is always part of the main sequence: silent clips get a silent track, so music can mix in.
+        val main = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
+            .addItems(segments.map { mainItem(context, it, timeline, options, overlay) })
+            .build()
         val sequences = ArrayList<EditedMediaItemSequence>()
         sequences += main
         val totalUs = timeline.outputDurationUs
@@ -104,9 +108,7 @@ object ExportPlanner {
             audioSequence(o.uri, start, o.trimStartUs, o.durationUs, totalUs, o.volume, DenoiseSettings(), false, 0, 0, removeVideo = true)
                 ?.let { sequences += it }
         }
-        return Composition.Builder(sequences)
-            .experimentalSetForceAudioTrack(true)
-            .build()
+        return Composition.Builder(sequences).build()
     }
 
     private fun audioSequence(
@@ -124,7 +126,7 @@ object ExportPlanner {
             .setRemoveVideo(removeVideo)
             .setEffects(Effects(audioChain(1f, denoise, enhance, volume, dur, fadeIn, fadeOut), emptyList()))
             .build()
-        val b = EditedMediaItemSequence.Builder()
+        val b = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         if (startOutUs > 0) b.addGap(startOutUs)
         b.addItem(item)
         return b.build()

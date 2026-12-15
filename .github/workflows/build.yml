@@ -33,7 +33,7 @@ jobs:
           java-version: "17"
 
       - name: Install NDK and CMake
-        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
 
       - uses: gradle/actions/setup-gradle@v5
 
@@ -150,7 +150,7 @@ jobs:
 
       - name: Install NDK and CMake
         if: env.HAS_KEYSTORE == 'true'
-        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
 
       - uses: gradle/actions/setup-gradle@v5
         if: env.HAS_KEYSTORE == 'true'

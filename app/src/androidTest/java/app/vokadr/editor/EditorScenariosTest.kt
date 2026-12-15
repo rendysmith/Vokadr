@@ -140,6 +140,9 @@ class EditorScenariosTest {
             "$label: play does not work — playhead $start -> $now us, isPlaying=$playing, state=$st, rendered=$rendered",
             now - start >= minAdvanceUs,
         )
+        // The timeline plays in real time: jumping far ahead means pieces were skipped.
+        val maxAdvanceUs = playMs * 1000 * 135 / 100 + 600_000
+        assertTrue("$label: playback skipped ahead — playhead $start -> $now us in $playMs ms", now - start <= maxAdvanceUs)
     }
 
     // ------------------------------------------------------------------ scenarios
@@ -271,11 +274,15 @@ class EditorScenariosTest {
         settle()
         val ovId = main { vm.state.value.timeline.overlays.first().id }
         assertPlays("s07_with_overlay", playMs = 2_000)
+        seek(0)
         main { vm.togglePlay() }
-        sleep(1_200)
-        val ovPlaying = main { vm.pipPlayer(ovId).isPlaying }
+        sleep(1_000)
+        val ov1 = main { vm.pipPlayer(ovId).currentPosition }
+        sleep(1_500)
+        val ov2 = main { vm.pipPlayer(ovId).currentPosition }
+        val ovState = main { vm.pipPlayer(ovId).playbackState }
         main { vm.togglePlay() }
-        assertTrue("s07: overlay video does not play with the main video", ovPlaying)
+        assertTrue("s07: overlay video does not play with the main video ($ov1 -> $ov2 ms, state=$ovState)", ov2 - ov1 >= 700)
 
         main { vm.select(null) }
         seek(500_000)

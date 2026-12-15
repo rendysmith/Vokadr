@@ -26,6 +26,7 @@ import app.vokadr.core.SilenceParams
 import app.vokadr.core.SpeedCurve
 import app.vokadr.core.TextItem
 import app.vokadr.core.TextStyle
+import app.vokadr.core.TimeRange
 import app.vokadr.core.Timeline
 import app.vokadr.core.VoiceEnhancer
 import app.vokadr.core.Word
@@ -154,7 +155,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             var tick = 0
             while (isActive) {
                 delay(33)
-                if (player.isPlaying) _state.update { it.copy(playheadUs = currentDisplayUs()) }
+                if (player.isPlaying) {
+                    applyCurveSpeed()
+                    _state.update { it.copy(playheadUs = currentDisplayUs()) }
+                }
                 if (++tick % 8 == 0) syncAux(force = false)
             }
         }
@@ -702,7 +706,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun rebuildPlaylist() {
         val t = _state.value.timeline
-        segments = t.segments()
+        segments = mergeCurveSlices(t.segments())
         val items = segments.map { seg ->
             MediaItem.Builder()
                 .setUri(seg.clip.uri)
@@ -719,7 +723,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         player.setMediaItems(items, false)
         player.prepare()
         seekToDisplay(_state.value.playheadUs)
-        appliedLook = null
         applySegmentParams()
         if (wasPlaying) player.play()
         syncAux(force = true)
@@ -730,15 +733,58 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val t = _state.value.timeline
         val clip = t.clips.firstOrNull { it.id == seg.clip.id } ?: seg.clip
         player.volume = if (t.mainMuted) 0f else (clip.volume * t.mainVolume).coerceIn(0f, 1f)
-        if (player.playbackParameters.speed != seg.speed) {
-            player.playbackParameters = PlaybackParameters(seg.speed)
-        }
-        val look = clip.look to clip.face
-        if (look != appliedLook) {
-            appliedLook = look
-            val effects: List<Effect> = LookEffects.forLook(clip.look, clip.face)
+        applyCurveSpeed()
+        applyLook(clip.look to clip.face)
+    }
+
+    /**
+     * Media3 only renders reliably when effects change during playback. While paused (or before the
+     * first frame) the effects are set the documented way: stop, set, prepare again, seek back.
+     */
+    private fun applyLook(look: Pair<Look, FaceBox?>) {
+        if (look == appliedLook) return
+        appliedLook = look
+        val effects: List<Effect> = LookEffects.forLook(look.first, look.second)
+        if (player.isPlaying) {
             runCatching { player.setVideoEffects(effects) }
+            return
         }
+        val index = player.currentMediaItemIndex
+        val pos = player.currentPosition
+        player.stop()
+        runCatching { player.setVideoEffects(effects) }
+        player.prepare()
+        if (index < player.mediaItemCount) player.seekTo(index, pos)
+    }
+
+    /**
+     * Preview plays a curved clip as one item and follows the curve by changing the playback speed
+     * (24 separate playlist items stutter). The speed steps match [Clip.speedSlices] exactly, so the
+     * timeline mapping stays the same as in export.
+     */
+    private fun mergeCurveSlices(list: List<Segment>): List<Segment> {
+        val out = ArrayList<Segment>()
+        for (seg in list) {
+            val last = out.lastOrNull()
+            if (last != null && seg.clip.curve != null && last.clip.id == seg.clip.id &&
+                last.cutIndex == seg.cutIndex && last.range.endUs == seg.range.startUs
+            ) {
+                out[out.size - 1] = last.copy(range = TimeRange(last.range.startUs, seg.range.endUs))
+            } else out += seg
+        }
+        return out
+    }
+
+    private fun applyCurveSpeed() {
+        val seg = segments.getOrNull(player.currentMediaItemIndex) ?: return
+        val c = seg.clip
+        val speed = c.curve?.let { curve ->
+            val src = seg.range.startUs + player.currentPosition * 1000
+            val n = SpeedCurve.SLICES
+            val i = ((src - c.trimStartUs).toDouble() / c.trimmedDurationUs.coerceAtLeast(1) * n).toInt().coerceIn(0, n - 1)
+            curve.at((i + 0.5f) / n)
+        } ?: seg.speed
+        if (player.playbackParameters.speed != speed) player.playbackParameters = PlaybackParameters(speed)
     }
 
     private fun currentDisplayUs(): Long {
@@ -799,6 +845,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val specs = t.audio.map { AuxSpec(it.id, it.uri, t.displayToOutput(it.startUs), it.trimStartUs, it.durationUs, if (it.muted) 0f else it.volume) } +
             t.overlays.map { AuxSpec(it.id, it.uri, t.displayToOutput(it.startUs), it.trimStartUs, it.durationUs, if (it.muted) 0f else it.volume) }
         val ids = specs.map { it.id }.toSet()
+        val videoAux = t.overlays.map { it.id }.toSet()
         (auxPlayers.keys - ids).forEach { id -> auxPlayers.remove(id)?.release(); auxUris.remove(id) }
         if (specs.isEmpty()) return
         val outNow = t.displayToOutput(_state.value.playheadUs)
@@ -817,7 +864,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 continue
             }
             val target = (s.trimStart + local) / 1000
-            if (force || kotlin.math.abs(p.currentPosition - target) > 180) p.seekTo(target)
+            // Video seeks are slow: re-seeking an overlay on every small drift would keep it buffering forever.
+            val tolerance = if (s.id in videoAux) 450 else 180
+            val busy = p.playbackState == Player.STATE_BUFFERING
+            if (force || (!busy && kotlin.math.abs(p.currentPosition - target) > tolerance)) p.seekTo(target)
             if (playing && !p.isPlaying) p.play() else if (!playing && p.isPlaying) p.pause()
         }
     }
